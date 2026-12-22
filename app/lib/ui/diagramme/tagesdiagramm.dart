@@ -5,13 +5,16 @@ import 'package:flutter/material.dart';
 import '../../model/bestand.dart';
 import '../format.dart';
 import '../gestaltung.dart';
+import '../zeitachse.dart';
 
 /// Ein Kalendertag als Verlauf: eine Messgroesse ueber 24 Stunden, Ladungen
 /// als farbige Baender in der Farbe ihres Ladegeraets, darunter die Zeiten
 /// mit eingeschaltetem Bildschirm.
 ///
-/// Ziehen zeigt einen Messcursor mit den Werten in einer festen Leiste — wie
-/// die anderen Diagramme der App, damit kein Tooltip unter dem Finger liegt.
+/// Ausschnitt und Zeiger kommen aus einer [Zeitachse], die sich alle
+/// Tagesdiagramme einer Seite teilen: Zoomen und Ablesen gelten in allen
+/// gleich. Die Gesten beschreibt [ZoomGesten]. Die Werte am Zeiger stehen in
+/// einer festen Leiste darueber, damit kein Tooltip unter dem Finger liegt.
 class Tagesdiagramm extends StatefulWidget {
   final DateTime tag;
   final List<Tagespunkt> punkte;
@@ -20,6 +23,10 @@ class Tagesdiagramm extends StatefulWidget {
   final int dez;
   final Color linie;
   final double hoehe;
+
+  /// Gemeinsamer Ausschnitt und Zeiger. Ohne Angabe hat das Diagramm einen
+  /// eigenen.
+  final Zeitachse? zeit;
 
   /// Zeiten mit eingeschaltetem Bildschirm zeigen.
   final bool bildschirm;
@@ -31,17 +38,32 @@ class Tagesdiagramm extends StatefulWidget {
     required this.wert,
     required this.einheit,
     required this.linie,
+    this.zeit,
     this.dez = 1,
     this.hoehe = 180,
     this.bildschirm = true,
   });
+
+  /// Der ganze Tag in Minuten seit Mitternacht.
+  static const voll = Bereich(0, 1440);
+
+  /// Kleinster Ausschnitt: zehn Minuten, also rund 20 Messpunkte.
+  static const minSpanne = 10.0;
 
   @override
   State<Tagesdiagramm> createState() => _TagesdiagrammState();
 }
 
 class _TagesdiagrammState extends State<Tagesdiagramm> {
-  double? _cursor; // Minuten seit Mitternacht
+  Zeitachse? _eigene;
+
+  Zeitachse get _zeit => widget.zeit ?? (_eigene ??= Zeitachse());
+
+  @override
+  void dispose() {
+    _eigene?.dispose();
+    super.dispose();
+  }
 
   static const _links = 34.0;
   static const _unten = 18.0;
@@ -69,62 +91,87 @@ class _TagesdiagrammState extends State<Tagesdiagramm> {
 
   @override
   Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: _zeit.aenderungen,
+      builder: (context, _) => _bauen(context),
+    );
+  }
+
+  Widget _bauen(BuildContext context) {
     final f = Flaechen.von(context);
     final hell = Theme.of(context).brightness;
-    final cursor = _cursor;
+    final cursor = _zeit.zeiger.value;
+    final sichtbar = _zeit.ausschnitt.value.sichtbar(Tagesdiagramm.voll);
     final treffer = cursor == null ? null : _naechster(cursor);
 
+    // Kleinster und groesster Wert im sichtbaren Ausschnitt, rechts in der
+    // Kopfzeile — beim Hineinzoomen der wichtigere Rahmen als der ganze Tag.
+    double? lo, hi;
+    for (final p in widget.punkte) {
+      if (!sichtbar.enthaelt(_minute(p.punkt.zeit))) continue;
+      final w = widget.wert(p);
+      lo = lo == null ? w : math.min(lo, w);
+      hi = hi == null ? w : math.max(hi, w);
+    }
+
+    final zahlen = TextStyle(
+      fontSize: 12,
+      color: f.tinte,
+      fontFeatures: const [FontFeature.tabularFigures()],
+    );
     final leiste = treffer == null
         ? Text(
             widget.punkte.isEmpty
                 ? 'Keine Messwerte an diesem Tag'
-                : 'Ziehen zum Ablesen',
+                : 'Antippen zum Ablesen',
             style: TextStyle(fontSize: 12, color: f.gedaempft),
           )
         : Text(
-            '${treffer.punkt.zeit.hour.toString().padLeft(2, '0')}:'
-            '${treffer.punkt.zeit.minute.toString().padLeft(2, '0')} · '
+            '${uhrzeitAusMinuten(_minute(treffer.punkt.zeit))} · '
             '${zahl(widget.wert(treffer), dez: widget.dez)}${widget.einheit}'
             '${treffer.laedt ? ' · lädt' : ''}'
             '${treffer.punkt.bildschirmAn == true ? ' · Bildschirm an' : ''}',
-            style: TextStyle(fontSize: 12, color: f.tinte),
+            style: zahlen.copyWith(color: widget.linie),
           );
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        SizedBox(height: 18, child: leiste),
-        const SizedBox(height: 4),
-        LayoutBuilder(
-          builder: (context, z) {
-            final breite = z.maxWidth;
-            double minuteBei(double x) =>
-                ((x - _links) / (breite - _links) * 1440).clamp(0, 1440);
-            return GestureDetector(
-              onHorizontalDragStart: (d) =>
-                  setState(() => _cursor = minuteBei(d.localPosition.dx)),
-              onHorizontalDragUpdate: (d) =>
-                  setState(() => _cursor = minuteBei(d.localPosition.dx)),
-              onHorizontalDragEnd: (_) => setState(() => _cursor = null),
-              onTapDown: (d) =>
-                  setState(() => _cursor = minuteBei(d.localPosition.dx)),
-              onTapUp: (_) => setState(() => _cursor = null),
-              child: CustomPaint(
-                size: Size(breite, widget.hoehe),
-                painter: _Maler(
-                  punkte: widget.punkte,
-                  minute: _minute,
-                  wert: widget.wert,
-                  linie: widget.linie,
-                  flaechen: f,
-                  farbe: (typ) => ladeartFarbe(typ, hell),
-                  cursor: cursor,
-                  bildschirm: widget.bildschirm,
-                  dez: widget.dez,
+        SizedBox(
+          height: 18,
+          child: Row(
+            children: [
+              Expanded(child: leiste),
+              if (lo != null && hi != null)
+                Text(
+                  '${zahl(lo, dez: widget.dez)} … '
+                  '${zahl(hi, dez: widget.dez)}${widget.einheit}',
+                  style: zahlen.copyWith(fontSize: 11, color: f.gedaempft),
                 ),
-              ),
-            );
-          },
+            ],
+          ),
+        ),
+        const SizedBox(height: 4),
+        ZoomGesten(
+          zeit: _zeit,
+          voll: Tagesdiagramm.voll,
+          minSpanne: Tagesdiagramm.minSpanne,
+          links: _links,
+          child: CustomPaint(
+            size: Size(double.infinity, widget.hoehe),
+            painter: _Maler(
+              punkte: widget.punkte,
+              minute: _minute,
+              wert: widget.wert,
+              linie: widget.linie,
+              flaechen: f,
+              farbe: (typ) => ladeartFarbe(typ, hell),
+              cursor: cursor,
+              sichtbar: sichtbar,
+              bildschirm: widget.bildschirm,
+              dez: widget.dez,
+            ),
+          ),
         ),
       ],
     );
@@ -139,6 +186,7 @@ class _Maler extends CustomPainter {
   final Flaechen flaechen;
   final Color Function(int) farbe;
   final double? cursor;
+  final Bereich sichtbar;
   final bool bildschirm;
   final int dez;
 
@@ -150,6 +198,7 @@ class _Maler extends CustomPainter {
     required this.flaechen,
     required this.farbe,
     required this.cursor,
+    required this.sichtbar,
     required this.bildschirm,
     required this.dez,
   });
@@ -165,11 +214,13 @@ class _Maler extends CustomPainter {
     final plotOben = 4.0;
     final plotUnten = size.height - unten - balken - (bildschirm ? 4 : 0);
     final breite = size.width - links;
-    double x(double min) => links + min / 1440 * breite;
+    double x(double min) => links + sichtbar.anteilVon(min) * breite;
 
-    // Wertebereich auf runde Zahlen
+    // Wertebereich auf runde Zahlen — nur ueber den sichtbaren Ausschnitt,
+    // damit eine kleine Schwankung beim Hineinzoomen nicht platt bleibt.
     var lo = double.infinity, hi = double.negativeInfinity;
     for (final p in punkte) {
+      if (!sichtbar.enthaelt(minute(p.punkt.zeit))) continue;
       final w = wert(p);
       lo = math.min(lo, w);
       hi = math.max(hi, w);
@@ -202,18 +253,29 @@ class _Maler extends CustomPainter {
         rechts: true,
       );
     }
-    // Stunden
-    for (var h = 0; h <= 24; h += 6) {
-      final px = x(h * 60.0);
+    // Zeitraster: ganzer Tag alle sechs Stunden, gezoomt feiner.
+    final ganz = sichtbar.spanne >= 1440 - 1e-6;
+    final schrittMin = _zeitschritt(sichtbar.spanne);
+    final erste = (sichtbar.von / schrittMin).ceil() * schrittMin;
+    for (var m = erste; m <= sichtbar.bis + 1e-6; m += schrittMin) {
+      final px = x(m.toDouble());
       canvas.drawLine(Offset(px, plotOben), Offset(px, plotUnten), raster);
-      _text(
-        canvas,
-        h == 0 ? '0 Uhr' : '$h',
-        Offset(px - (h == 24 ? 14 : (h == 0 ? 0 : 6)), size.height - unten + 4),
-        schrift,
-        40,
-      );
+      final text = ganz
+          ? (m == 0 ? '0 Uhr' : '${m ~/ 60}')
+          : uhrzeitAusMinuten(m.toDouble());
+      final tp = TextPainter(
+        text: TextSpan(text: text, style: schrift),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      // Am Rand nach innen schieben statt abschneiden.
+      final lx = (px - tp.width / 2).clamp(links, size.width - tp.width);
+      tp.paint(canvas, Offset(lx, size.height - unten + 4));
     }
+
+    // Alles Weitere nur in der Zeichenflaeche: Gezoomt liegen Teile der
+    // Linie links und rechts ausserhalb.
+    canvas.save();
+    canvas.clipRect(Rect.fromLTRB(links, 0, size.width, size.height));
 
     // Ladungen als Baender — je zusammenhaengender Ladung eines.
     int? aktuelleLadung;
@@ -300,9 +362,11 @@ class _Maler extends CustomPainter {
         ..strokeCap = StrokeCap.round,
     );
 
+    canvas.restore();
+
     // Cursor
     final c = cursor;
-    if (c != null) {
+    if (c != null && sichtbar.enthaelt(c)) {
       canvas.drawLine(
         Offset(x(c), plotOben),
         Offset(x(c), plotUnten),
@@ -311,6 +375,17 @@ class _Maler extends CustomPainter {
           ..strokeWidth = 1,
       );
     }
+  }
+
+  /// Abstand der Zeitmarken in Minuten, passend zur sichtbaren Spanne.
+  static int _zeitschritt(double spanne) {
+    if (spanne > 12 * 60) return 360;
+    if (spanne > 6 * 60) return 120;
+    if (spanne > 3 * 60) return 60;
+    if (spanne > 90) return 30;
+    if (spanne > 45) return 15;
+    if (spanne > 20) return 5;
+    return 2;
   }
 
   void _text(
@@ -333,6 +408,7 @@ class _Maler extends CustomPainter {
   bool shouldRepaint(_Maler alt) =>
       alt.punkte != punkte ||
       alt.cursor != cursor ||
+      alt.sichtbar != sichtbar ||
       alt.flaechen != flaechen ||
       alt.linie != linie;
 }

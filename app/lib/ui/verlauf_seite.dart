@@ -6,6 +6,7 @@ import 'bausteine.dart';
 import 'diagramme/tagesdiagramm.dart';
 import 'format.dart';
 import 'gestaltung.dart';
+import 'zeitachse.dart';
 
 /// Ein Tag am Stueck: Temperatur und Ladestand ueber 24 Stunden, Ladungen
 /// und Leerlauf zusammen.
@@ -23,6 +24,23 @@ class VerlaufSeite extends StatefulWidget {
 
 class _VerlaufSeiteState extends State<VerlaufSeite> {
   DateTime _tag = _heute();
+
+  /// Ausschnitt und Zeiger, gemeinsam fuer Temperatur und Ladestand.
+  final Zeitachse _zeit = Zeitachse();
+
+  @override
+  void dispose() {
+    _zeit.dispose();
+    super.dispose();
+  }
+
+  /// Auf einen anderen Tag wechseln. Ausschnitt und Zeiger gehoerten zum
+  /// alten Tag und fallen weg.
+  void _tagSetzen(DateTime neu) {
+    if (neu == _tag) return;
+    _zeit.zuruecksetzen();
+    setState(() => _tag = neu);
+  }
 
   static DateTime _heute() {
     final j = DateTime.now();
@@ -59,8 +77,10 @@ class _VerlaufSeiteState extends State<VerlaufSeite> {
     final neu = _tag.add(Duration(days: tage));
     if (neu.isAfter(_heute())) return;
     if (zeitraum != null && neu.isBefore(_tagVon(zeitraum.$1))) return;
-    setState(() => _tag = neu);
+    _tagSetzen(neu);
   }
+
+  double _minuteVon(DateTime z) => z.difference(_tag).inSeconds / 60.0;
 
   DateTime _tagVon(DateTime z) => DateTime(z.year, z.month, z.day);
 
@@ -71,7 +91,7 @@ class _VerlaufSeiteState extends State<VerlaufSeite> {
       firstDate: zeitraum == null ? DateTime(2020) : _tagVon(zeitraum.$1),
       lastDate: _heute(),
     );
-    if (gewaehlt != null) setState(() => _tag = gewaehlt);
+    if (gewaehlt != null) _tagSetzen(gewaehlt);
   }
 
   @override
@@ -93,6 +113,22 @@ class _VerlaufSeiteState extends State<VerlaufSeite> {
               ),
               ?widget.aktionen,
             ],
+            bottom: punkte.isEmpty
+                ? null
+                : ZoomLeiste(
+                    zeit: _zeit,
+                    voll: Tagesdiagramm.voll,
+                    ganz: 'Ganzer Tag',
+                    wahl: const [
+                      (name: '3 h', laenge: 180),
+                      (name: '1 h', laenge: 60),
+                      (name: '10 min', laenge: 10),
+                    ],
+                    format: uhrzeitAusMinuten,
+                    // Heute endet der Tag beim letzten Messpunkt, nicht um
+                    // Mitternacht.
+                    ende: _minuteVon(punkte.last.punkt.zeit),
+                  ),
           ),
           body: GestureDetector(
             // Wischen ausserhalb der Diagramme wechselt den Tag.
@@ -153,6 +189,7 @@ class _VerlaufSeiteState extends State<VerlaufSeite> {
         titel: 'Akkutemperatur',
         kind: Tagesdiagramm(
           tag: _tag,
+          zeit: _zeit,
           punkte: punkte,
           wert: (p) => p.punkt.temp,
           einheit: ' °C',
@@ -180,6 +217,7 @@ class _VerlaufSeiteState extends State<VerlaufSeite> {
         titel: 'Ladestand',
         kind: Tagesdiagramm(
           tag: _tag,
+          zeit: _zeit,
           punkte: punkte,
           wert: (p) => p.punkt.soc,
           einheit: ' %',

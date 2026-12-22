@@ -346,9 +346,14 @@ schwebender Tooltip unter dem Finger. Stattdessen wandert beim Ziehen eine
 senkrechte Linie durch das Diagramm, und die Werte stehen in einer festen
 Leiste darüber. Das gilt auch für das Tagesdiagramm im Verlauf.
 
-**Kein Zoom.** Sobald in `fl_chart` eine Skalierungsachse gesetzt ist, legt es
-einen `InteractiveViewer` über das Diagramm, dessen Gestenerkennung das Ziehen
-für sich beansprucht — der Messcursor bekäme es nie zu sehen.
+**Zoom über eigene Gesten.** Sobald in `fl_chart` eine Skalierungsachse gesetzt
+ist, legt es einen `InteractiveViewer` über das Diagramm, dessen Gestenerkennung
+das Ziehen für sich beansprucht — der Messcursor bekäme es nie zu sehen. Verlauf
+und einzelne Ladung nutzen deshalb `ZoomGesten` (`ui/zeitachse.dart`): zwei
+Finger zoomen, gezoomt ziehen verschiebt, antippen setzt den Zeiger. Ausschnitt
+(`model/ausschnitt.dart`) und Zeiger liegen in einer `Zeitachse`, die sich alle
+Diagramme der Seite teilen. Auswertung, Kapazität und Ladedashboard haben keine
+Zeitachse und damit bewusst keinen Zoom.
 
 Boxplots sind selbst gezeichnet (`CustomPainter`), weil `fl_chart` keine kennt.
 Das **3D-Streudiagramm** (`streu_3d.dart`) stammt unverändert aus dem Auto

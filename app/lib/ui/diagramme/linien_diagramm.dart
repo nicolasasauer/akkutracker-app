@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 
@@ -5,6 +7,7 @@ import '../../analyse/statistik.dart';
 import '../achsen.dart';
 import '../format.dart';
 import '../gestaltung.dart';
+import '../zeitachse.dart';
 
 /// Eine Datenreihe im Liniendiagramm.
 class Serie {
@@ -109,6 +112,18 @@ class LinienDiagramm extends StatefulWidget {
   /// Ableseleiste.
   final bool yAchseZeigen;
 
+  /// Gemeinsamer Ausschnitt und Zeiger mehrerer Diagramme.
+  ///
+  /// Mit Angabe laesst sich die x-Achse mit zwei Fingern zoomen, gezoomt
+  /// verschieben, und der Zeiger gilt in allen Diagrammen derselben
+  /// [Zeitachse] (Gesten siehe [ZoomGesten]). Ohne Angabe bleibt es beim
+  /// Messcursor ohne Zoom — die Auswertung vergleicht ganze Kurven, dort
+  /// wuerde ein Ausschnitt mehr verstecken als zeigen.
+  final Zeitachse? zeit;
+
+  /// Kleinster Ausschnitt in x-Einheiten, nur mit [zeit].
+  final double minSpanne;
+
   const LinienDiagramm({
     super.key,
     required this.serien,
@@ -125,6 +140,8 @@ class LinienDiagramm extends StatefulWidget {
     this.zuWenigDatenText,
     this.yAchseZeigen = true,
     this.nullLinieZeigen = true,
+    this.zeit,
+    this.minSpanne = 3,
   });
 
   @override
@@ -132,7 +149,34 @@ class LinienDiagramm extends StatefulWidget {
 }
 
 class _LinienDiagrammState extends State<LinienDiagramm> {
-  double? _cursorX;
+  double? _eigenerCursor;
+
+  double? get _cursorX => widget.zeit?.zeiger.value ?? _eigenerCursor;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.zeit?.aenderungen.addListener(_neu);
+  }
+
+  @override
+  void didUpdateWidget(LinienDiagramm alt) {
+    super.didUpdateWidget(alt);
+    if (alt.zeit != widget.zeit) {
+      alt.zeit?.aenderungen.removeListener(_neu);
+      widget.zeit?.aenderungen.addListener(_neu);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.zeit?.aenderungen.removeListener(_neu);
+    super.dispose();
+  }
+
+  void _neu() {
+    if (mounted) setState(() {});
+  }
 
   double? _wertBei(Serie serie, double x) {
     // Ohne Median wird der erste Einzelverlauf abgelesen — bei einer neuen
@@ -184,11 +228,30 @@ class _LinienDiagrammState extends State<LinienDiagramm> {
     }
 
     // Wertebereich ueber alle Serien (inklusive Baendern, falls gezeigt).
+    // Erst die x-Achse ueber alles, dann die y-Achse nur ueber den sichtbaren
+    // Ausschnitt: Gezoomt soll eine kleine Schwankung nicht platt bleiben,
+    // nur weil anderswo in der Ladung groessere Werte stehen.
     var minX = double.infinity, maxX = -double.infinity;
+    for (final serie in sichtbar) {
+      for (final p in [...serie.punkte, ...serie.einzel.expand((e) => e)]) {
+        if (p.x < minX) minX = p.x;
+        if (p.x > maxX) maxX = p.x;
+      }
+    }
+    // Eigene Beschriftungen wie "07/26" sind breiter als Zahlen und wuerden am
+    // Rand abgeschnitten.
+    if (widget.xText != null) {
+      final rand = (maxX - minX) * 0.05;
+      minX -= rand;
+      maxX += rand;
+    }
+    final voll = Bereich(minX, maxX);
+    final ausschnitt = widget.zeit?.ausschnitt.value.sichtbar(voll) ?? voll;
+    bool imBild(FlSpot p) => p.x >= ausschnitt.von && p.x <= ausschnitt.bis;
+
     var minY = double.infinity, maxY = -double.infinity;
     void beruecksichtigen(FlSpot p) {
-      if (p.x < minX) minX = p.x;
-      if (p.x > maxX) maxX = p.x;
+      if (!imBild(p)) return;
       if (p.y < minY) minY = p.y;
       if (p.y > maxY) maxY = p.y;
     }
@@ -210,15 +273,22 @@ class _LinienDiagrammState extends State<LinienDiagramm> {
     // der robuste — die Ausreisserspitze laeuft dann sichtbar aus dem Bild,
     // statt alles andere platt zu druecken.
     final alleY = <double>[];
+    Iterable<double> ys(Iterable<FlSpot> ps) =>
+        ps.where(imBild).map((p) => p.y);
     for (final serie in sichtbar) {
-      alleY.addAll(serie.punkte.map((p) => p.y));
+      alleY.addAll(ys(serie.punkte));
       for (final linie in serie.einzel) {
-        alleY.addAll(linie.map((p) => p.y));
+        alleY.addAll(ys(linie));
       }
       if (widget.bandZeigen) {
-        alleY.addAll(serie.bandUnten?.map((p) => p.y) ?? const []);
-        alleY.addAll(serie.bandOben?.map((p) => p.y) ?? const []);
+        alleY.addAll(ys(serie.bandUnten ?? const []));
+        alleY.addAll(ys(serie.bandOben ?? const []));
       }
+    }
+    if (!minY.isFinite) {
+      // Nichts im Ausschnitt — kann nur bei einer Luecke passieren.
+      minY = 0;
+      maxY = 1;
     }
     if (alleY.length >= 20) {
       final unten = quantil(alleY, 0.01);
@@ -238,14 +308,6 @@ class _LinienDiagrammState extends State<LinienDiagramm> {
     final polster = (maxY - minY) * 0.08;
     minY -= polster;
     maxY += polster;
-
-    // Eigene Beschriftungen wie "07/26" sind breiter als Zahlen und wuerden am
-    // Rand abgeschnitten.
-    if (widget.xText != null) {
-      final rand = (maxX - minX) * 0.05;
-      minX -= rand;
-      maxX += rand;
-    }
 
     // Reihenfolge der Balken: erst die unsichtbaren Bandgrenzen (damit die
     // Flaechen hinter den Linien liegen), dann die Medianlinien.
@@ -303,7 +365,11 @@ class _LinienDiagrammState extends State<LinienDiagramm> {
     }
 
     final schrittY = schrittweite(maxY - minY);
-    final schrittX = schrittweite(maxX - minX);
+    final schrittX = schrittweite(ausschnitt.spanne);
+    final dezX = widget.zeit == null
+        ? widget.dezX
+        : math.max(widget.dezX, dezFuer(schrittX));
+    final zeit = widget.zeit;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -314,132 +380,153 @@ class _LinienDiagrammState extends State<LinienDiagramm> {
           wertBei: _wertBei,
           xEinheit: widget.xEinheit,
           yEinheit: widget.yEinheit,
-          dezX: widget.dezX,
+          dezX: dezX,
           xText: widget.xText,
           dezY: widget.dezY,
         ),
         const SizedBox(height: 4),
         SizedBox(
           height: 230,
-          child: LineChart(
-            // Kein Zoom: Sobald eine Skalierungsachse gesetzt ist, legt
-            // fl_chart einen InteractiveViewer ueber das Diagramm, und dessen
-            // Gestenerkennung beansprucht das Ziehen fuer sich — der
-            // Messcursor bekaeme es nie zu sehen und liesse sich nur durch
-            // erneutes Antippen versetzen. Beides auf derselben
-            // Einfinger-Geste geht nicht, und das Ablesen ist hier das
-            // wichtigere Werkzeug.
-            transformationConfig: const FlTransformationConfig(
-              scaleAxis: FlScaleAxis.none,
-            ),
-            LineChartData(
-              minX: minX,
-              maxX: maxX,
-              minY: minY,
-              maxY: maxY,
-              lineBarsData: balken,
-              betweenBarsData: zwischen,
-              clipData: const FlClipData.all(),
-              gridData: FlGridData(
-                show: true,
-                drawVerticalLine: false,
-                horizontalInterval: schrittY,
-                getDrawingHorizontalLine: (_) =>
-                    FlLine(color: f.raster, strokeWidth: 1),
+          child: _gesten(
+            zeit,
+            voll,
+            LineChart(
+              // Kein Zoom: Sobald eine Skalierungsachse gesetzt ist, legt
+              // fl_chart einen InteractiveViewer ueber das Diagramm, und dessen
+              // Gestenerkennung beansprucht das Ziehen fuer sich — der
+              // Messcursor bekaeme es nie zu sehen und liesse sich nur durch
+              // erneutes Antippen versetzen. Beides auf derselben
+              // Einfinger-Geste geht nicht, und das Ablesen ist hier das
+              // wichtigere Werkzeug.
+              transformationConfig: const FlTransformationConfig(
+                scaleAxis: FlScaleAxis.none,
               ),
-              borderData: FlBorderData(show: false),
-              extraLinesData: ExtraLinesData(
-                horizontalLines: [
-                  if (minY < 0 && maxY > 0)
-                    HorizontalLine(y: 0, color: f.achse, strokeWidth: 1),
-                ],
-                verticalLines: [
-                  if (_cursorX != null)
-                    VerticalLine(
-                      x: _cursorX!,
-                      color: f.gedaempft,
-                      strokeWidth: 1,
-                      dashArray: const [4, 3],
-                    ),
-                ],
-              ),
-              titlesData: FlTitlesData(
-                topTitles: const AxisTitles(),
-                rightTitles: const AxisTitles(),
-                leftTitles: AxisTitles(
-                  // Ohne Achsenwerte auch keine Achsenbeschriftung: Sie wuerde
-                  // sonst in den schmalen Rand laufen und abgeschnitten.
-                  // FittedBox statt blankem Text: Reicht der Platz nicht,
-                  // wird die Beschriftung kleiner statt abgeschnitten. Vorher
-                  // stand da "Leistung [W" mit fehlender Klammer.
-                  axisNameWidget: widget.yAchseZeigen
-                      ? FittedBox(
-                          fit: BoxFit.scaleDown,
-                          child: Text(
-                            widget.yAchse,
-                            style: TextStyle(fontSize: 11, color: f.tinteZweit),
-                          ),
-                        )
-                      : null,
-                  axisNameSize: widget.yAchseZeigen ? 16 : 0,
-                  sideTitles: SideTitles(
-                    showTitles: widget.yAchseZeigen,
-                    reservedSize: widget.yAchseZeigen ? 44 : 8,
-                    interval: schrittY,
-                    getTitlesWidget: (wert, meta) {
-                      if (krummerRand(wert, meta.min, meta.max, schrittY)) {
-                        return const SizedBox.shrink();
-                      }
-                      return Text(
-                        zahl(wert, dez: dezFuer(schrittY)),
-                        style: TextStyle(fontSize: 10, color: f.gedaempft),
-                      );
-                    },
-                  ),
+              LineChartData(
+                minX: ausschnitt.von,
+                maxX: ausschnitt.bis,
+                minY: minY,
+                maxY: maxY,
+                lineBarsData: balken,
+                betweenBarsData: zwischen,
+                clipData: const FlClipData.all(),
+                gridData: FlGridData(
+                  show: true,
+                  drawVerticalLine: false,
+                  horizontalInterval: schrittY,
+                  getDrawingHorizontalLine: (_) =>
+                      FlLine(color: f.raster, strokeWidth: 1),
                 ),
-                bottomTitles: AxisTitles(
-                  axisNameWidget: Text(
-                    widget.xAchse,
-                    style: TextStyle(fontSize: 11, color: f.tinteZweit),
-                  ),
-                  sideTitles: SideTitles(
-                    showTitles: true,
-                    reservedSize: 28,
-                    interval: schrittX,
-                    getTitlesWidget: (wert, meta) {
-                      if (krummerRand(wert, meta.min, meta.max, schrittX)) {
-                        return const SizedBox.shrink();
-                      }
-                      return Padding(
-                        padding: const EdgeInsets.only(top: 4),
-                        child: Text(
-                          widget.xText?.call(wert) ??
-                              zahl(wert, dez: widget.dezX),
+                borderData: FlBorderData(show: false),
+                extraLinesData: ExtraLinesData(
+                  horizontalLines: [
+                    if (minY < 0 && maxY > 0)
+                      HorizontalLine(y: 0, color: f.achse, strokeWidth: 1),
+                  ],
+                  verticalLines: [
+                    if (_cursorX != null)
+                      VerticalLine(
+                        x: _cursorX!,
+                        color: f.gedaempft,
+                        strokeWidth: 1,
+                        dashArray: const [4, 3],
+                      ),
+                  ],
+                ),
+                titlesData: FlTitlesData(
+                  topTitles: const AxisTitles(),
+                  rightTitles: const AxisTitles(),
+                  leftTitles: AxisTitles(
+                    // Ohne Achsenwerte auch keine Achsenbeschriftung: Sie wuerde
+                    // sonst in den schmalen Rand laufen und abgeschnitten.
+                    // FittedBox statt blankem Text: Reicht der Platz nicht,
+                    // wird die Beschriftung kleiner statt abgeschnitten. Vorher
+                    // stand da "Leistung [W" mit fehlender Klammer.
+                    axisNameWidget: widget.yAchseZeigen
+                        ? FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(
+                              widget.yAchse,
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: f.tinteZweit,
+                              ),
+                            ),
+                          )
+                        : null,
+                    axisNameSize: widget.yAchseZeigen ? 16 : 0,
+                    sideTitles: SideTitles(
+                      showTitles: widget.yAchseZeigen,
+                      reservedSize: widget.yAchseZeigen ? 44 : 8,
+                      interval: schrittY,
+                      getTitlesWidget: (wert, meta) {
+                        if (krummerRand(wert, meta.min, meta.max, schrittY)) {
+                          return const SizedBox.shrink();
+                        }
+                        return Text(
+                          zahl(wert, dez: dezFuer(schrittY)),
                           style: TextStyle(fontSize: 10, color: f.gedaempft),
-                        ),
-                      );
-                    },
+                        );
+                      },
+                    ),
+                  ),
+                  bottomTitles: AxisTitles(
+                    axisNameWidget: Text(
+                      widget.xAchse,
+                      style: TextStyle(fontSize: 11, color: f.tinteZweit),
+                    ),
+                    sideTitles: SideTitles(
+                      showTitles: true,
+                      reservedSize: 28,
+                      interval: schrittX,
+                      getTitlesWidget: (wert, meta) {
+                        if (krummerRand(wert, meta.min, meta.max, schrittX)) {
+                          return const SizedBox.shrink();
+                        }
+                        return Padding(
+                          padding: const EdgeInsets.only(top: 4),
+                          child: Text(
+                            widget.xText?.call(wert) ?? zahl(wert, dez: dezX),
+                            style: TextStyle(fontSize: 10, color: f.gedaempft),
+                          ),
+                        );
+                      },
+                    ),
                   ),
                 ),
-              ),
-              lineTouchData: LineTouchData(
-                // Der eingebaute Tooltip wird nicht gebraucht — die Werte
-                // stehen in der Leiste ueber dem Diagramm.
-                handleBuiltInTouches: false,
-                touchSpotThreshold: 24,
-                touchCallback: (ereignis, antwort) {
-                  final treffer = antwort?.lineBarSpots;
-                  // Der Cursor bleibt nach dem Loslassen stehen. Wuerde er
-                  // beim Abheben des Fingers verschwinden, waere der Wert
-                  // genau dann weg, wenn man ihn ablesen will.
-                  if (treffer == null || treffer.isEmpty) return;
-                  setState(() => _cursorX = treffer.first.x);
-                },
+                lineTouchData: LineTouchData(
+                  // Mit Zeitachse uebernimmt ZoomGesten Tippen und Ziehen.
+                  enabled: zeit == null,
+                  // Der eingebaute Tooltip wird nicht gebraucht — die Werte
+                  // stehen in der Leiste ueber dem Diagramm.
+                  handleBuiltInTouches: false,
+                  touchSpotThreshold: 24,
+                  touchCallback: (ereignis, antwort) {
+                    final treffer = antwort?.lineBarSpots;
+                    // Der Cursor bleibt nach dem Loslassen stehen. Wuerde er
+                    // beim Abheben des Fingers verschwinden, waere der Wert
+                    // genau dann weg, wenn man ihn ablesen will.
+                    if (treffer == null || treffer.isEmpty) return;
+                    setState(() => _eigenerCursor = treffer.first.x);
+                  },
+                ),
               ),
             ),
           ),
         ),
       ],
+    );
+  }
+
+  /// Mit Zeitachse die Zoom- und Zeigergesten um das Diagramm legen.
+  Widget _gesten(Zeitachse? zeit, Bereich voll, Widget diagramm) {
+    if (zeit == null) return diagramm;
+    return ZoomGesten(
+      zeit: zeit,
+      voll: voll,
+      minSpanne: widget.minSpanne,
+      // Breite der linken Achse wie unten in leftTitles: Name + Werte.
+      links: widget.yAchseZeigen ? 16 + 44 : 8,
+      child: diagramm,
     );
   }
 

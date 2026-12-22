@@ -9,6 +9,7 @@ import 'diagramme/linien_diagramm.dart';
 import 'erklaerung.dart';
 import 'format.dart';
 import 'gestaltung.dart';
+import 'zeitachse.dart';
 
 /// Der Verlauf einer einzelnen Ladesession.
 ///
@@ -17,7 +18,7 @@ import 'gestaltung.dart';
 /// Ladung passiert ist. Diese Seite zeigt die Rohmesspunkte einer Session und
 /// stellt ihnen den **typischen Verlauf derselben Ladeart** gegenüber. Erst
 /// dadurch lässt sich beurteilen, ob eine Ladung auffällig war oder normal.
-class SessionSeite extends StatelessWidget {
+class SessionSeite extends StatefulWidget {
   final Kennzahlen kennzahlen;
   final Session session;
   final String name;
@@ -43,6 +44,26 @@ class SessionSeite extends StatelessWidget {
     this.titel = 'Einzelne Ladung',
     this.hinweis,
   });
+
+  @override
+  State<SessionSeite> createState() => _SessionSeiteState();
+}
+
+/// Haelt die [Zeitachse], damit Ausschnitt und Zeiger erhalten bleiben, wenn
+/// die laufende Ladung alle 30 s mit einem neuen Punkt neu gebaut wird.
+/// Gezoomt am rechten Ende gleitet der Ausschnitt dabei mit.
+class _SessionSeiteState extends State<SessionSeite> {
+  final Zeitachse _zeit = Zeitachse();
+
+  Kennzahlen get kennzahlen => widget.kennzahlen;
+  Session get session => widget.session;
+  Kurve? get typisch => widget.typisch;
+
+  @override
+  void dispose() {
+    _zeit.dispose();
+    super.dispose();
+  }
 
   /// Temperatur, Leistung und Ladestand in einem Diagramm.
   ///
@@ -133,22 +154,36 @@ class SessionSeite extends StatelessWidget {
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(titel),
+        title: Text(widget.titel),
         actions: const [
           Padding(
             padding: EdgeInsets.only(right: 8),
             child: ErklaerungKnopf(erklaerung: Erklaerung.einzelsession),
           ),
         ],
+        bottom: session.tMin.isEmpty
+            ? null
+            : ZoomLeiste(
+                zeit: _zeit,
+                voll: Bereich(session.tMin.first, session.tMin.last),
+                ganz: 'Ganze Ladung',
+                wahl: const [
+                  (name: '30 min', laenge: 30),
+                  (name: '10 min', laenge: 10),
+                ],
+                format: (m) => '${zahl(m, dez: 1)} min',
+                zeitraum: (b) =>
+                    '${zahl(b.von, dez: 0)} – ${zahl(b.bis, dez: 0)} min',
+              ),
       ),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(12, 8, 12, 32),
         children: [
-          if (hinweis != null) ...[
+          if (widget.hinweis != null) ...[
             Padding(
               padding: const EdgeInsets.fromLTRB(4, 0, 4, 10),
               child: Text(
-                hinweis!,
+                widget.hinweis!,
                 style: TextStyle(
                   fontSize: 12.5,
                   color: f.gedaempft,
@@ -157,7 +192,7 @@ class SessionSeite extends StatelessWidget {
               ),
             ),
           ],
-          _Kopf(kennzahlen: kennzahlen, name: name, farbe: farbe),
+          _Kopf(kennzahlen: kennzahlen, name: widget.name, farbe: widget.farbe),
           const SizedBox(height: 12),
           _Kennzahlen(kennzahlen: kennzahlen),
           if (kennzahlen.stromWidersprichtLadestand) ...[
@@ -173,6 +208,7 @@ class SessionSeite extends StatelessWidget {
                 'ist auf ihren eigenen Wertebereich normiert — die echten '
                 'Werte stehen beim Antippen oben.',
             kind: LinienDiagramm(
+              zeit: _zeit,
               serien: _verbundserien(context),
               xAchse: 'Zeit seit Ladebeginn [min]',
               yAchse: 'auf eigenen Bereich normiert',
@@ -192,11 +228,12 @@ class SessionSeite extends StatelessWidget {
                       'dieses Ladegeräts — auf die Starttemperatur dieser Ladung '
                       'gelegt, damit beide vergleichbar sind.',
             kind: LinienDiagramm(
+              zeit: _zeit,
               serien: [
                 Serie(
                   typ: kennzahlen.typ,
                   name: 'Diese Ladung',
-                  farbe: farbe,
+                  farbe: widget.farbe,
                   punkte: _punkte((p) => p.temp),
                 ),
                 if (typisch != null)
@@ -230,11 +267,12 @@ class SessionSeite extends StatelessWidget {
                 'Negative Werte heißen, dass das Gerät mehr zieht, als '
                 'der Lader liefert.',
             kind: LinienDiagramm(
+              zeit: _zeit,
               serien: [
                 Serie(
                   typ: kennzahlen.typ,
                   name: 'Diese Ladung',
-                  farbe: farbe,
+                  farbe: widget.farbe,
                   punkte: _punkte((p) => p.strom),
                 ),
                 if (typisch != null)
@@ -261,11 +299,12 @@ class SessionSeite extends StatelessWidget {
             titel: 'Ladestand',
             hinweis: 'Ladefortschritt über die Dauer dieser Ladung.',
             kind: LinienDiagramm(
+              zeit: _zeit,
               serien: [
                 Serie(
                   typ: kennzahlen.typ,
                   name: 'Diese Ladung',
-                  farbe: farbe,
+                  farbe: widget.farbe,
                   punkte: _punkte((p) => p.soc),
                 ),
               ],
@@ -284,11 +323,12 @@ class SessionSeite extends StatelessWidget {
                   'Steigt beim Laden von rund 3,6 V auf über 4,3 V. Nur '
                   'mit ihr ist die Ladeleistung gemessen statt geschätzt.',
               kind: LinienDiagramm(
+                zeit: _zeit,
                 serien: [
                   Serie(
                     typ: kennzahlen.typ,
                     name: 'Diese Ladung',
-                    farbe: farbe,
+                    farbe: widget.farbe,
                     punkte: [
                       for (var i = 0; i < session.laenge; i++)
                         if (session.punkte[i].spannung != null)
