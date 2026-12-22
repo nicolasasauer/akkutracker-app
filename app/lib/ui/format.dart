@@ -49,3 +49,13 @@ String monatJahrKurz(DateTime d) =>
 
 /// Tag und Monat, fuer Zeitachsen ueber wenige Wochen.
 String tagMonatKurz(DateTime d) => '${_zwei(d.day)}.${_zwei(d.month)}.';
+
+/// Beschriftung einer Achse in durchgezaehlten Monaten (Jahr · 12 + Monat − 1).
+///
+/// So faellt das Raster von selbst auf Monatsanfaenge; Zwischenwerte bleiben
+/// leer.
+String monatsachse(double wert) {
+  final n = wert.round();
+  if ((wert - n).abs() > 1e-6) return '';
+  return monatJahrKurz(DateTime(n ~/ 12, n % 12 + 1));
+}

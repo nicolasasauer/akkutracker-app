@@ -307,6 +307,22 @@ steht für Wärme. Die Akzentfarbe trägt nur Bedienelemente und den Livestatus.
 `Flaechen` leitet die Farben der selbst gezeichneten Diagramme aus dem
 Farbschema ab, damit sie zu jeder Akzentfarbe und in beiden Modi passen.
 
+### Umgang mit dem Akku
+
+`analyse/nutzung.dart` legt Leerlauf und Ladungen zu einem Zeitstrahl zusammen.
+Ladungen sind lückenlos erfasst, der Leerlauf nicht — ohne Gegenmaßnahme wäre
+die Ladezeit überall übergewichtet:
+
+* Lücken im Leerlauf bis drei Stunden werden überbrückt, der Ladestand linear.
+* Der **Umschlag** rechnet über Kalendertage, nicht über erfasste Zeit. Pausen
+  über drei Tage gelten als ausgeschaltete Aufzeichnung und zählen nicht mit.
+* Ein Auf- oder Abstieg endet erst bei einer Gegenbewegung von drei
+  Prozentpunkten, sonst zählte das Zittern der Anzeige als Ladung.
+
+Niedriger Ladestand wird gezeigt, aber nicht bewertet: Kalendarisch schadet er
+nicht. Der „größte Hebel" ist der Faktor mit der schlechtesten Einordnung;
+eine Gewichtung der Faktoren gegeneinander wäre nicht belegt.
+
 ### Kapazität und SOH
 
 `analyse/kapazitaet.dart` integriert den Strom je Ladung vom ersten bis zum
@@ -600,6 +616,7 @@ app/test/bestand_test.dart     Tagesauswahl, Zeitraumfilter, Ladungs-Kennung
                                der Datenbank ändert keine Kennzahl
 app/test/kapazitaet_test.dart  Kapazitätsschätzung, Karte, Eingabedialog
 app/test/verbrauch_test.dart   Verbrauchsrechnung und Karte
+app/test/nutzung_test.dart     Umschlag, Entladungen, Lücken, Monate, Hebel
 app/test/widget_test.dart      Rauchtest: vier Tabs, Einstellungen, Thema
 
 app/android/app/src/test/kotlin/…

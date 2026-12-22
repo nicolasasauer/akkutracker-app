@@ -166,6 +166,7 @@ class _AuswertungSeiteState extends State<AuswertungSeite> {
                 nennMah: _daten.nennkapazitaetMah,
                 aufNennkapazitaet: () =>
                     nennkapazitaetErfragen(context, _daten),
+                name: _name,
                 eingebettet: true,
               ),
       Bereich.orte => OrteSeite(

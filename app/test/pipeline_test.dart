@@ -574,7 +574,7 @@ void main() {
       final profil = nutzungsprofil(punkte, const [], const [])!;
       expect(profil.vollladungen, closeTo(1.0, 0.05));
       // Und die zwei abgeschlossenen Entladungen mit je 50 Punkten Tiefe.
-      expect(profil.entladetiefen.length, greaterThanOrEqualTo(1));
+      expect(profil.entladungen.length, greaterThanOrEqualTo(1));
       expect(profil.medianEntladetiefe, closeTo(50, 2));
     });
 
