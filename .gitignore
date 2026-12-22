@@ -1,0 +1,56 @@
+# Erzeugte Auswertungen.
+#
+# Jeder Lauf von auswertung.py legt einen neuen Ordner mit Grafiken, CSVs,
+# Bericht und Dashboard an — alles vollstaendig aus den ChargingLog-Dateien
+# reproduzierbar. Im Repository wuerden sie sich nur anhaeufen.
+#
+# Achtung: Der Golden-Test der App vergleicht gegen die zuletzt erzeugte
+# session_kennzahlen.csv. Nach einem frischen Klonen muss deshalb einmal
+# "python auswertung.py" laufen, bevor "flutter test" gruen werden kann.
+Testergebnisse/
+
+# Python
+__pycache__/
+*.pyc
+
+# Flutter-Build-Artefakte. Die app/.gitignore deckt das meiste ab, aber der
+# build-Ordner ist mehrere Gigabyte gross — hier zur Sicherheit noch einmal.
+app/build/
+app/.dart_tool/
+app/.flutter-plugins-dependencies
+
+# Gradle legt seine Zwischenstaende ausserhalb von app/build ab.
+app/android/build/
+app/android/.gradle/
+app/android/app/build/
+
+# Fertige Pakete. Entstehen beim Bauen neu und sind mehrere zehn Megabyte
+# gross — die hochgeladene Version verwaltet die Play Console.
+*.aab
+*.apk
+
+# Signierschluessel und Store-Zugangsdaten gehoeren niemals ins Repository.
+*.jks
+*.keystore
+key.properties
+
+# Windows
+Thumbs.db
+desktop.ini
+
+# Erfundene Ladeprotokolle fuer die Store-Bilder - jederzeit reproduzierbar
+# ueber werkzeuge/demo_daten.py (feste Zufallssaat), deshalb nicht versioniert.
+store/demo_daten/
+
+# Arbeitsaufnahmen vom Emulator - die gepflegten Store-Bilder heissen anders
+store/screenshots/_*.png
+
+# Echte Aufzeichnungen verraten den Tagesablauf - nie einchecken. Zum Testen
+# erzeugt `python werkzeuge/demo_daten.py .` erfundene.
+/ChargingLog_*.csv
+/Ruhe_*.csv
+/Standorte_*.csv
+
+# Editor- und Windows-Dateien mit lokalen Pfaden
+/.vscode/
+desktop.ini

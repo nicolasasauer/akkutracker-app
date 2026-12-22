@@ -1,0 +1,122 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!--
+      Der Logger muss weiterlaufen, waehrend der Bildschirm aus ist. Dafuer
+      verlangt Android einen Vordergrunddienst samt Dauerbenachrichtigung.
+      Der Typ ist bewusst "specialUse" und nicht "dataSync": Letzterer darf
+      seit API 35 nur noch sechs Stunden pro Tag laufen, danach beendet ihn
+      das System zwangsweise — fuer eine Daueraufzeichnung unbrauchbar.
+    -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <!-- Damit die Aufzeichnung einen Geraeteneustart ueberlebt. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!--
+      Ohne Ausnahme von der Akkuoptimierung raeumt Android den Dienst frueher
+      oder spaeter ab, und dann fehlen mitten in einer Ladung die Messpunkte.
+      Fuer eine Play-Store-Veroeffentlichung braucht diese Berechtigung eine
+      Begruendung; fuer den privaten Gebrauch ist sie unkritisch.
+    -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+
+    <!--
+      Fuer den Ladeort (siehe Standortleser.kt). Bewusst nur die
+      Vordergrund-Berechtigungen, kein ACCESS_BACKGROUND_LOCATION: Die
+      Standortabfrage laeuft ausschliesslich, waehrend eine Ladesession aktiv
+      ist — und die laeuft ohnehin schon als Vordergrunddienst mit
+      Dauerbenachrichtigung. Ein Dienst mit foregroundServiceType "location"
+      gilt fuer die Standortberechtigung als Vordergrundnutzung, auch wenn der
+      Bildschirm aus ist; ohne die Hintergrund-Berechtigung entfaellt sowohl
+      der zusaetzliche Systemdialog "Immer erlauben" als auch Googles
+      gesonderte Pruefung fuer Hintergrund-Standort in der Play Console.
+    -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+
+    <application
+        android:label="Akku-Auswertung"
+        android:name="${applicationName}"
+        android:icon="@mipmap/ic_launcher">
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:taskAffinity=""
+            android:theme="@style/LaunchTheme"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"
+            android:hardwareAccelerated="true"
+            android:windowSoftInputMode="adjustResize">
+            <!-- Specifies an Android theme to apply to this Activity as soon as
+                 the Android process has started. This theme is visible to the user
+                 while the Flutter UI initializes. After that, this theme continues
+                 to determine the Window background behind the Flutter UI. -->
+            <meta-data
+              android:name="io.flutter.embedding.android.NormalTheme"
+              android:resource="@style/NormalTheme"
+              />
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity>
+        <service
+            android:name=".LoggingService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse|location">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Zeichnet waehrend eines Ladevorgangs alle 30 Sekunden Akkutemperatur, Ladestrom, Spannung und Ladestand auf. Die Messreihe muss ohne Luecke ueber die gesamte Ladedauer laufen, auch bei ausgeschaltetem Bildschirm; eine spaetere oder gebuendelte Erfassung wuerde den Temperaturverlauf unbrauchbar machen." />
+        </service>
+
+        <!--
+            Der Ladegeraete-Dialog aus der Benachrichtigung. Dialogthema und
+            excludeFromRecents: Er soll wie ein Dialog wirken, nicht wie eine
+            geoeffnete App, und danach nichts in der Uebersicht hinterlassen.
+            DayNight statt DeviceDefault: Letzteres folgt dem **System**thema,
+            und das kann dunkel sein, waehrend die App hell laeuft. Dann
+            wirkt der Dialog wie ein fremdes Systemfenster. Ueber values und
+            values-night folgt er derselben Einstellung wie die App.
+        -->
+        <activity
+            android:name=".LadeartWahlActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:theme="@style/LadeartWahlThema" />
+
+        <receiver
+            android:name=".NeustartEmpfaenger"
+            android:enabled="true"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+                <!--
+                  Nach einem App-Update beendet Android den Dienst und startet
+                  ihn nicht von selbst wieder - START_STICKY gilt dafuer nicht.
+                  Ohne dieses Ereignis stand die Aufzeichnung nach jeder neuen
+                  Version still, bis sie jemand von Hand wieder einschaltete.
+                -->
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Don't delete the meta-data below.
+             This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
+        <meta-data
+            android:name="flutterEmbedding"
+            android:value="2" />
+    </application>
+    <!-- Required to query activities that can process text, see:
+         https://developer.android.com/training/package-visibility and
+         https://developer.android.com/reference/android/content/Intent#ACTION_PROCESS_TEXT.
+
+         In particular, this is used by the Flutter engine in io.flutter.plugin.text.ProcessTextPlugin. -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.PROCESS_TEXT"/>
+            <data android:mimeType="text/plain"/>
+        </intent>
+    </queries>
+</manifest>

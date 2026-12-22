@@ -1,0 +1,404 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Akku-Ladelogging — Dashboard</title>
+<style>
+  :root {
+    --surface: #fcfcfb; --page: #f9f9f7;
+    --ink: #0b0b0b; --ink2: #52514e; --muted: #898781;
+    --grid: #e1e0d9; --axis: #c3c2b7;
+    --border: rgba(11,11,11,0.10);
+    --tt-bg: #ffffff;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --surface: #1a1a19; --page: #0d0d0d;
+      --ink: #ffffff; --ink2: #c3c2b7; --muted: #898781;
+      --grid: #2c2c2a; --axis: #383835;
+      --border: rgba(255,255,255,0.10);
+      --tt-bg: #242423;
+    }
+  }
+  * { box-sizing: border-box; margin: 0; }
+  body {
+    background: var(--page); color: var(--ink);
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    font-size: 14px; line-height: 1.45; padding: 24px 16px 64px;
+  }
+  .wrap { max-width: 1080px; margin: 0 auto; }
+  h1 { font-size: 22px; margin-bottom: 4px; }
+  .sub { color: var(--ink2); margin-bottom: 20px; }
+  h2 { font-size: 15px; margin: 0 0 2px; }
+  .hint { color: var(--muted); font-size: 12px; margin-bottom: 10px; }
+
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 18px 0 20px; }
+  .chip {
+    display: inline-flex; align-items: center; gap: 7px;
+    padding: 6px 12px; border-radius: 999px; cursor: pointer;
+    border: 1px solid var(--border); background: var(--surface);
+    color: var(--ink); font-size: 13px; user-select: none;
+  }
+  .chip .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--c); }
+  .chip.aus { opacity: 0.45; }
+  .chip.aus .dot { background: var(--muted); }
+
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 20px; }
+  .tile { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; }
+  .tile .v { font-size: 22px; font-weight: 650; }
+  .tile .l { color: var(--muted); font-size: 12px; }
+
+  .card {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 12px; padding: 16px 16px 8px; margin-bottom: 18px;
+  }
+  .plot { width: 100%; }
+  .plot svg { display: block; width: 100%; height: auto; }
+
+  .tooltip {
+    position: fixed; pointer-events: none; z-index: 10; display: none;
+    background: var(--tt-bg); border: 1px solid var(--border); border-radius: 8px;
+    padding: 8px 10px; font-size: 12px; box-shadow: 0 4px 14px rgba(0,0,0,0.18);
+    color: var(--ink); min-width: 140px;
+  }
+  .tooltip .t { color: var(--muted); margin-bottom: 4px; }
+  .tooltip .r { display: flex; align-items: center; gap: 6px; justify-content: space-between; }
+  .tooltip .r .nm { display: flex; align-items: center; gap: 6px; color: var(--ink2); }
+  .tooltip .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+  .tooltip .val { font-variant-numeric: tabular-nums; font-weight: 600; }
+
+  .ctrl { color: var(--ink2); font-size: 12px; display: inline-flex; gap: 6px; align-items: center; cursor: pointer; margin-bottom: 6px; }
+
+  .tblwrap { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; font-size: 12.5px; }
+  th, td { text-align: right; padding: 6px 10px; border-bottom: 1px solid var(--grid); white-space: nowrap; font-variant-numeric: tabular-nums; }
+  th { color: var(--muted); font-weight: 600; position: sticky; top: 0; background: var(--surface); }
+  th:first-child, td:first-child { text-align: left; }
+  td.name { display: flex; align-items: center; gap: 7px; }
+  details summary { cursor: pointer; color: var(--ink2); padding: 4px 0 10px; }
+  .leer { color: var(--muted); text-align: center; padding: 40px 0; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Akku-Ladelogging — Dashboard</h1>
+  <div class="sub">Kabellose Ladesessions: Temperatur, Strom und Ladefortschritt je Ladeart. Erzeugt am __ERZEUGT__.</div>
+
+  <div class="chips" id="chips"></div>
+  <div class="tiles" id="tiles"></div>
+
+  <div class="card">
+    <h2>Mittlere Ladesession: Temperaturanstieg</h2>
+    <div class="hint">Median über alle Sessions einer Ladeart, ausgerichtet auf den Sessionstart. Kurven enden, sobald weniger als __MIN_N__ Sessions beitragen.</div>
+    <label class="ctrl"><input type="checkbox" id="bandToggle"> Quartilband (25–75&nbsp;%) anzeigen</label>
+    <div class="plot" id="p_dt"></div>
+  </div>
+
+  <div class="card">
+    <h2>Mittlere Ladesession: Ladestrom</h2>
+    <div class="hint">Median des Akkustroms über der Zeit seit Sessionstart.</div>
+    <div class="plot" id="p_strom"></div>
+  </div>
+
+  <div class="card">
+    <h2>Mittlere Ladesession: Ladefortschritt</h2>
+    <div class="hint">Median der geladenen Prozentpunkte (ΔSoC) über der Zeit seit Sessionstart.</div>
+    <div class="plot" id="p_soc"></div>
+  </div>
+
+  <div class="card">
+    <h2>Thermisches Throttling: Ladestrom vs. Akkutemperatur</h2>
+    <div class="hint">Median-Strom pro 1-°C-Bin (nur SoC &lt; __SOC_GRENZE__ %, Bins mit ausreichend Daten). Fällt der Strom oberhalb einer Schwelle steil ab, drosselt das Handy thermisch.</div>
+    <div class="plot" id="p_thr"></div>
+  </div>
+
+  <div class="card">
+    <h2>Ladekurve: Ladestrom vs. Ladestand</h2>
+    <div class="hint">Median-Strom pro 2-%-SoC-Bin — zeigt, ab welchem Ladestand das Tapering einsetzt.</div>
+    <div class="plot" id="p_lade"></div>
+  </div>
+
+  <div class="card">
+    <h2>Alle Sessions im Zeitverlauf</h2>
+    <div class="hint">Maximaler Temperaturanstieg (ΔT max) jeder einzelnen Session. Punkte antippen/überfahren für Details.</div>
+    <div class="plot" id="p_zeit"></div>
+  </div>
+
+  <div class="card">
+    <h2>Kennzahlen pro Ladeart (Mediane)</h2>
+    <div class="hint">Nur gültige Sessions (Filterregeln siehe BERICHT.md). ΔT-Größen sind fairer vergleichbar als Absoluttemperaturen.</div>
+    <div class="tblwrap" id="t_agg"></div>
+  </div>
+
+  <div class="card">
+    <details>
+      <summary>Tabellenansicht: alle Sessions einzeln</summary>
+      <div class="tblwrap" id="t_sessions" style="max-height:420px; overflow-y:auto;"></div>
+    </details>
+  </div>
+</div>
+
+<div class="tooltip" id="tt"></div>
+
+<script>
+const DATA = __DATEN_JSON__;
+
+const aktiv = new Set(DATA.typen.map(t => t.typ));
+const tt = document.getElementById("tt");
+const fmt = (v, d=1) => v == null ? "–" : v.toLocaleString("de-DE", {minimumFractionDigits:d, maximumFractionDigits:d});
+const istDunkel = () => window.matchMedia("(prefers-color-scheme: dark)").matches;
+const farbe = t => istDunkel() ? t.farbe_dunkel : t.farbe_hell;
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+
+// ---------- Filter-Chips ----------
+function baueChips() {
+  const el = document.getElementById("chips");
+  el.innerHTML = "";
+  for (const t of DATA.typen) {
+    const c = document.createElement("div");
+    c.className = "chip" + (aktiv.has(t.typ) ? "" : " aus");
+    c.style.setProperty("--c", farbe(t));
+    c.innerHTML = `<span class="dot"></span>${t.name} (n=${t.n})`;
+    c.onclick = () => { aktiv.has(t.typ) ? aktiv.delete(t.typ) : aktiv.add(t.typ); zeichneAlles(); };
+    el.appendChild(c);
+  }
+}
+
+// ---------- KPI-Kacheln ----------
+function baueTiles() {
+  const s = DATA.sessions.filter(x => aktiv.has(x.typ));
+  const n = s.length;
+  const stunden = s.reduce((a,x) => a + x.dauer_min, 0) / 60;
+  const dtWerte = s.map(x => x.dt_max).sort((a,b) => a-b);
+  const dtMed = n ? dtWerte[Math.floor(n/2)] : null;
+  const ueber40 = n ? 100 * s.filter(x => x.min_ueber40 > 0).length / n : null;
+  document.getElementById("tiles").innerHTML = `
+    <div class="tile"><div class="v">${n.toLocaleString("de-DE")}</div><div class="l">gültige Sessions</div></div>
+    <div class="tile"><div class="v">${fmt(stunden,0)} h</div><div class="l">Ladezeit gesamt</div></div>
+    <div class="tile"><div class="v">${fmt(dtMed)} °C</div><div class="l">ΔT max, Median</div></div>
+    <div class="tile"><div class="v">${fmt(ueber40,0)} %</div><div class="l">Sessions mit &gt; 40 °C</div></div>`;
+}
+
+// ---------- generisches Liniendiagramm ----------
+function ticks(min, max, n=5) {
+  const span = max - min || 1;
+  const roh = span / n, mag = Math.pow(10, Math.floor(Math.log10(roh)));
+  const schritt = [1,2,2.5,5,10].map(k => k*mag).find(s => span/s <= n+1) || mag*10;
+  const t = [];
+  for (let v = Math.ceil(min/schritt)*schritt; v <= max + 1e-9; v += schritt) t.push(Math.abs(v) < schritt/1e6 ? 0 : v);
+  return t;
+}
+
+function lineChart(hostId, cfg) {
+  const host = document.getElementById(hostId);
+  host.innerHTML = "";
+  const serien = cfg.serien.filter(s => aktiv.has(s.typ) && s.pts.length);
+  if (!serien.length) { host.innerHTML = '<div class="leer">Keine Ladeart ausgewählt.</div>'; return; }
+
+  const W = Math.max(host.clientWidth, 320), H = 360;
+  const m = {t: 12, r: 14, b: 42, l: 54};
+  let xs = [], ys = [];
+  for (const s of serien) {
+    for (const p of s.pts) { xs.push(p[0]); ys.push(p[1]); }
+    if (cfg.band && s.band) for (const b of s.band) { ys.push(b[1], b[2]); }
+  }
+  let x0 = Math.min(...xs), x1 = Math.max(...xs);
+  let y0 = Math.min(...ys), y1 = Math.max(...ys);
+  if (cfg.nullLinie) { y0 = Math.min(y0, 0); y1 = Math.max(y1, 0); }
+  const pad = (y1 - y0) * 0.06 || 1; y0 -= pad; y1 += pad;
+  const sx = v => m.l + (v - x0) / (x1 - x0 || 1) * (W - m.l - m.r);
+  const sy = v => H - m.b - (v - y0) / (y1 - y0 || 1) * (H - m.t - m.b);
+
+  const NS = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(NS, "svg");
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  const add = (tag, at, parent=svg) => {
+    const e = document.createElementNS(NS, tag);
+    for (const k in at) e.setAttribute(k, at[k]);
+    parent.appendChild(e); return e;
+  };
+
+  for (const tv of ticks(y0, y1)) {
+    add("line", {x1: m.l, x2: W-m.r, y1: sy(tv), y2: sy(tv), stroke: css("--grid"), "stroke-width": 1});
+    add("text", {x: m.l-8, y: sy(tv)+4, "text-anchor": "end", fill: css("--muted"), "font-size": 11}).textContent = fmt(tv, Math.abs(y1-y0) < 5 ? 1 : 0);
+  }
+  for (const tv of ticks(x0, x1, 7)) {
+    add("text", {x: sx(tv), y: H-m.b+18, "text-anchor": "middle", fill: css("--muted"), "font-size": 11}).textContent = cfg.xfmt ? cfg.xfmt(tv) : fmt(tv, 0);
+  }
+  add("line", {x1: m.l, x2: W-m.r, y1: sy(y0)+0, y2: sy(y0), stroke: css("--axis")});
+  if (cfg.nullLinie && y0 < 0) add("line", {x1: m.l, x2: W-m.r, y1: sy(0), y2: sy(0), stroke: css("--axis")});
+  add("text", {x: (m.l+W-m.r)/2, y: H-6, "text-anchor": "middle", fill: css("--ink2"), "font-size": 12}).textContent = cfg.xlabel;
+  add("text", {x: 14, y: (m.t+H-m.b)/2, fill: css("--ink2"), "font-size": 12,
+               transform: `rotate(-90 14 ${(m.t+H-m.b)/2})`, "text-anchor": "middle"}).textContent = cfg.ylabel;
+
+  for (const s of serien) {
+    const f = farbe(DATA.typen.find(t => t.typ === s.typ));
+    if (cfg.band && s.band && s.band.length) {
+      const oben = s.band.map(b => `${sx(b[0])},${sy(b[2])}`);
+      const unten = s.band.slice().reverse().map(b => `${sx(b[0])},${sy(b[1])}`);
+      add("polygon", {points: oben.concat(unten).join(" "), fill: f, opacity: 0.15});
+    }
+    add("polyline", {points: s.pts.map(p => `${sx(p[0])},${sy(p[1])}`).join(" "),
+                     fill: "none", stroke: f, "stroke-width": 2, "stroke-linejoin": "round"});
+    if (cfg.punkte) for (const p of s.pts)
+      add("circle", {cx: sx(p[0]), cy: sy(p[1]), r: 2.6, fill: f});
+  }
+
+  // Direktbeschriftung am Linienende (bei <= 4 aktiven Serien)
+  if (serien.length <= 4) {
+    for (const s of serien) {
+      const p = s.pts[s.pts.length-1];
+      add("text", {x: Math.min(sx(p[0])+6, W-4), y: sy(p[1])+4, fill: farbe(DATA.typen.find(t => t.typ===s.typ)),
+                   "font-size": 11, "font-weight": 600}).textContent = s.name;
+    }
+  }
+
+  // Crosshair + Tooltip
+  const cross = add("line", {y1: m.t, y2: H-m.b, stroke: css("--axis"), "stroke-dasharray": "3 3", visibility: "hidden"});
+  const marker = serien.map(() => add("circle", {r: 4, fill: "none", "stroke-width": 2, visibility: "hidden"}));
+  const fang = add("rect", {x: m.l, y: m.t, width: W-m.l-m.r, height: H-m.t-m.b, fill: "transparent"});
+  fang.addEventListener("mousemove", ev => {
+    const r = svg.getBoundingClientRect();
+    const xv = x0 + ((ev.clientX - r.left) * (W / r.width) - m.l) / (W-m.l-m.r) * (x1-x0);
+    let zeilen = [], xnah = null;
+    serien.forEach((s, i) => {
+      let best = null, bd = Infinity;
+      for (const p of s.pts) { const d = Math.abs(p[0]-xv); if (d < bd) { bd = d; best = p; } }
+      const tol = (x1-x0) / Math.max(s.pts.length,1) * 2;
+      if (best && bd <= tol) {
+        if (xnah == null) xnah = best[0];
+        const f = farbe(DATA.typen.find(t => t.typ===s.typ));
+        marker[i].setAttribute("cx", sx(best[0])); marker[i].setAttribute("cy", sy(best[1]));
+        marker[i].setAttribute("stroke", f); marker[i].setAttribute("visibility", "visible");
+        zeilen.push(`<div class="r"><span class="nm"><span class="dot" style="background:${f}"></span>${s.name}</span><span class="val">${fmt(best[1], cfg.dez ?? 1)}${cfg.einheit||""}</span></div>`);
+      } else marker[i].setAttribute("visibility", "hidden");
+    });
+    if (!zeilen.length) { tt.style.display = "none"; cross.setAttribute("visibility","hidden"); return; }
+    cross.setAttribute("x1", sx(xnah)); cross.setAttribute("x2", sx(xnah));
+    cross.setAttribute("visibility", "visible");
+    tt.innerHTML = `<div class="t">${cfg.xfmt ? cfg.xfmt(xnah) : fmt(xnah,0)} ${cfg.xeinheit||""}</div>` + zeilen.join("");
+    tt.style.display = "block";
+    tt.style.left = Math.min(ev.clientX + 14, window.innerWidth - tt.offsetWidth - 8) + "px";
+    tt.style.top = (ev.clientY + 14) + "px";
+  });
+  fang.addEventListener("mouseleave", () => {
+    tt.style.display = "none"; cross.setAttribute("visibility","hidden");
+    marker.forEach(mk => mk.setAttribute("visibility","hidden"));
+  });
+
+  host.appendChild(svg);
+}
+
+// ---------- Scatter (Zeitverlauf) ----------
+function scatterChart(hostId) {
+  const host = document.getElementById(hostId);
+  host.innerHTML = "";
+  const pts = DATA.sessions.filter(s => aktiv.has(s.typ));
+  if (!pts.length) { host.innerHTML = '<div class="leer">Keine Ladeart ausgewählt.</div>'; return; }
+
+  const W = Math.max(host.clientWidth, 320), H = 380;
+  const m = {t: 12, r: 14, b: 42, l: 54};
+  const xs = pts.map(p => p.start_ms), ys = pts.map(p => p.dt_max);
+  let x0 = Math.min(...xs), x1 = Math.max(...xs);
+  let y0 = 0, y1 = Math.max(...ys) * 1.06;
+  const sx = v => m.l + (v-x0)/(x1-x0||1) * (W-m.l-m.r);
+  const sy = v => H-m.b - (v-y0)/(y1-y0||1) * (H-m.t-m.b);
+  const NS = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(NS, "svg");
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  const add = (tag, at) => { const e = document.createElementNS(NS, tag); for (const k in at) e.setAttribute(k, at[k]); svg.appendChild(e); return e; };
+
+  for (const tv of ticks(y0, y1)) {
+    add("line", {x1: m.l, x2: W-m.r, y1: sy(tv), y2: sy(tv), stroke: css("--grid")});
+    add("text", {x: m.l-8, y: sy(tv)+4, "text-anchor":"end", fill: css("--muted"), "font-size":11}).textContent = fmt(tv,0);
+  }
+  const mon = d => (d.getMonth()+1).toString().padStart(2,"0") + "/" + d.getFullYear().toString().slice(2);
+  const start = new Date(x0); start.setDate(1);
+  for (let d = new Date(start); d.getTime() <= x1; d.setMonth(d.getMonth()+1)) {
+    if (d.getTime() < x0) continue;
+    add("text", {x: sx(d.getTime()), y: H-m.b+18, "text-anchor":"middle", fill: css("--muted"), "font-size":11}).textContent = mon(d);
+  }
+  add("line", {x1: m.l, x2: W-m.r, y1: sy(0), y2: sy(0), stroke: css("--axis")});
+  add("text", {x: 14, y: (m.t+H-m.b)/2, fill: css("--ink2"), "font-size":12,
+               transform:`rotate(-90 14 ${(m.t+H-m.b)/2})`, "text-anchor":"middle"}).textContent = "ΔT max pro Session [°C]";
+
+  for (const p of pts) {
+    const f = farbe(DATA.typen.find(t => t.typ === p.typ));
+    const c = add("circle", {cx: sx(p.start_ms), cy: sy(p.dt_max), r: 3.4, fill: f, opacity: 0.7});
+    c.addEventListener("mouseenter", ev => {
+      c.setAttribute("r", 5); c.setAttribute("opacity", 1);
+      const d = new Date(p.start_ms);
+      tt.innerHTML = `<div class="t">${d.toLocaleDateString("de-DE")} ${d.toLocaleTimeString("de-DE",{hour:"2-digit",minute:"2-digit"})}</div>
+        <div class="r"><span class="nm"><span class="dot" style="background:${f}"></span>${DATA.typen.find(t=>t.typ===p.typ).name}</span></div>
+        <div class="r"><span class="nm">ΔT max</span><span class="val">${fmt(p.dt_max)} °C</span></div>
+        <div class="r"><span class="nm">Dauer</span><span class="val">${fmt(p.dauer_min,0)} min</span></div>
+        <div class="r"><span class="nm">Laderate</span><span class="val">${fmt(p.laderate)} %/h</span></div>`;
+      tt.style.display = "block";
+      tt.style.left = Math.min(ev.clientX + 14, window.innerWidth - 200) + "px";
+      tt.style.top = (ev.clientY + 14) + "px";
+    });
+    c.addEventListener("mouseleave", () => { c.setAttribute("r", 3.4); c.setAttribute("opacity", 0.7); tt.style.display = "none"; });
+  }
+  host.appendChild(svg);
+}
+
+// ---------- Tabellen ----------
+function baueAggTabelle() {
+  const sp = ["Sessions","Dauer [min]","Strom [A]","Leistung [W]","Laderate [%/h]","T Start [°C]","T max [°C]","ΔT max [°C]","Aufheizrate [°C/min]","Plateau [°C]","Zeit > 40 °C [min]"];
+  let html = "<table><thead><tr><th>Ladeart</th>" + sp.map(s => `<th>${s}</th>`).join("") + "</tr></thead><tbody>";
+  for (const z of DATA.agg) {
+    if (!aktiv.has(z.typ)) continue;
+    const t = DATA.typen.find(x => x.typ === z.typ);
+    html += `<tr><td class="name"><span class="dot" style="width:9px;height:9px;border-radius:50%;background:${farbe(t)}"></span>${t.name}</td>`
+      + [z.sessions, fmt(z.dauer,0), fmt(z.strom,2), fmt(z.leistung), fmt(z.laderate), fmt(z.t_start), fmt(z.t_max), fmt(z.dt_max), fmt(z.aufheiz,2), fmt(z.plateau), fmt(z.ueber40)].map(v => `<td>${v}</td>`).join("") + "</tr>";
+  }
+  document.getElementById("t_agg").innerHTML = html + "</tbody></table>";
+}
+
+function baueSessionTabelle() {
+  let html = "<table><thead><tr><th>Start</th><th>Ladeart</th><th>Dauer [min]</th><th>SoC</th><th>ΔT max [°C]</th><th>Strom [A]</th><th>Laderate [%/h]</th><th>&gt; 40 °C [min]</th></tr></thead><tbody>";
+  for (const s of DATA.sessions) {
+    if (!aktiv.has(s.typ)) continue;
+    const t = DATA.typen.find(x => x.typ === s.typ);
+    const d = new Date(s.start_ms);
+    html += `<tr><td>${d.toLocaleDateString("de-DE")} ${d.toLocaleTimeString("de-DE",{hour:"2-digit",minute:"2-digit"})}</td>`
+      + `<td style="color:${farbe(t)}">${t.name}</td><td>${fmt(s.dauer_min,0)}</td><td>${s.soc_start} → ${s.soc_ende} %</td>`
+      + `<td>${fmt(s.dt_max)}</td><td>${fmt(s.strom,2)}</td><td>${fmt(s.laderate)}</td><td>${fmt(s.min_ueber40,0)}</td></tr>`;
+  }
+  document.getElementById("t_sessions").innerHTML = html + "</tbody></table>";
+}
+
+// ---------- Rendern ----------
+function zeichneAlles() {
+  baueChips();
+  baueTiles();
+  const band = document.getElementById("bandToggle").checked;
+  const min = v => v;
+  lineChart("p_dt", {
+    serien: DATA.kurven.map(k => ({typ: k.typ, name: k.name, pts: k.min.map((x,i) => [x, k.dt[i]]), band: k.min.map((x,i) => [x, k.dt_q25[i], k.dt_q75[i]])})),
+    band, nullLinie: true, xlabel: "Zeit seit Sessionstart [min]", ylabel: "ΔT seit Start [°C]", xeinheit: "min", einheit: " °C"});
+  lineChart("p_strom", {
+    serien: DATA.kurven.map(k => ({typ: k.typ, name: k.name, pts: k.min.map((x,i) => [x, k.strom[i]])})),
+    nullLinie: true, xlabel: "Zeit seit Sessionstart [min]", ylabel: "Ladestrom [A]", xeinheit: "min", einheit: " A", dez: 2});
+  lineChart("p_soc", {
+    serien: DATA.kurven.map(k => ({typ: k.typ, name: k.name, pts: k.min.map((x,i) => [x, k.soc[i]])})),
+    nullLinie: true, xlabel: "Zeit seit Sessionstart [min]", ylabel: "ΔSoC [%-Punkte]", xeinheit: "min", einheit: " %P", dez: 0});
+  lineChart("p_thr", {
+    serien: DATA.throttling.map(k => ({typ: k.typ, name: k.name, pts: k.temp.map((x,i) => [x, k.strom[i]])})),
+    nullLinie: true, punkte: true, xlabel: "Akkutemperatur [°C]", ylabel: "Median-Ladestrom [A]", xeinheit: "°C", einheit: " A", dez: 2});
+  lineChart("p_lade", {
+    serien: DATA.ladekurve.map(k => ({typ: k.typ, name: k.name, pts: k.soc.map((x,i) => [x, k.strom[i]])})),
+    nullLinie: true, xlabel: "Akkuladestand [%]", ylabel: "Median-Ladestrom [A]", xeinheit: "%", einheit: " A", dez: 2});
+  scatterChart("p_zeit");
+  baueAggTabelle();
+  baueSessionTabelle();
+}
+
+document.getElementById("bandToggle").addEventListener("change", zeichneAlles);
+let rt; window.addEventListener("resize", () => { clearTimeout(rt); rt = setTimeout(zeichneAlles, 150); });
+window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", zeichneAlles);
+zeichneAlles();
+</script>
+</body>
+</html>
