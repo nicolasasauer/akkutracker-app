@@ -196,12 +196,22 @@ void main() {
       expect(s.profil.groessterHebel, Hebel.hoherLadestand);
     });
 
-    testWidgets('Karte nennt waermstes und kuehlstes Ladegeraet', (t) async {
-      final s = tage(
-        (s, i) => s
+    testWidgets('Karte nennt die meisten warmen Stunden, nicht das waermste', (
+      t,
+    ) async {
+      // Pad 9 ist das waermste, kommt aber selten vor. Pad 7 laedt nur jedes
+      // zweite Mal warm und sammelt trotzdem die meisten warmen Stunden.
+      final s = _Strahl(DateTime(2026, 3), 70);
+      for (var i = 0; i < 40; i++) {
+        final typ = i % 10 == 0 ? 9 : (i % 5 == 1 ? 3 : 7);
+        final warm = typ == 9 || typ == 7 && i.isOdd;
+        s
           ..entladen(40, stunden: 22, temp: 24)
-          ..laden(70, temp: i.isEven ? 41 : 30, typ: i.isEven ? 7 : 3),
-      );
+          ..laden(70, temp: warm ? 41 : 30, typ: typ);
+      }
+      final w = s.profil.ladewaerme;
+      expect(w.first.typ, 7);
+      expect(w.firstWhere((l) => l.typ == 9).warmAnteil, 1);
       await t.pumpWidget(
         MaterialApp(
           theme: themeBauen(Brightness.light, akzentfarben.values.first),
@@ -211,13 +221,12 @@ void main() {
         ),
       );
       expect(find.text('Kühler laden'), findsOneWidget);
+      expect(find.textContaining('kommen von „Pad 7“'), findsOneWidget);
       expect(
-        find.textContaining(
-          '50 % deiner Ladezeit liegt über 35 °C. Am wärmsten wird es mit '
-          '„Pad 7" (100 %), am kühlsten mit „Pad 3" (0 %).',
-        ),
+        find.textContaining('Am kühlsten lädst du mit „Pad 3“ (0\u00a0%).'),
         findsOneWidget,
       );
+      expect(find.textContaining('Pad 9'), findsNothing);
     });
   });
 

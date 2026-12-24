@@ -152,6 +152,8 @@ class Ladewaerme {
     required this.stunden,
     required this.warmAnteil,
   });
+
+  double get warmStunden => stunden * warmAnteil;
 }
 
 /// Die Nutzung eines Kalendermonats.
@@ -219,7 +221,10 @@ class Nutzungsprofil {
 
   final List<Entladung> entladungen;
 
-  /// Je Ladegeraet, waermstes zuerst. Nur mit genug Ladezeit.
+  /// Je Ladegeraet, meiste warme Stunden zuerst. Nur mit genug Ladezeit.
+  ///
+  /// Nicht nach dem Anteil: Ein selten benutztes Ladegeraet mag das waermste
+  /// sein, zu aendern gibt es dort trotzdem kaum etwas.
   final List<Ladewaerme> ladewaerme;
 
   /// Aufsteigend; nur Monate mit mindestens [minTageJeMonat] Tagen.
@@ -524,7 +529,7 @@ Nutzungsprofil? nutzungsprofil(
             stunden: min / 60,
             warmAnteil: (warmMinJeTyp[typ] ?? 0) / min,
           ),
-    ]..sort((a, b) => b.warmAnteil.compareTo(a.warmAnteil)),
+    ]..sort((a, b) => b.warmStunden.compareTo(a.warmStunden)),
     monate: _monate(tageJeMonat, zyklen, kennzahlen),
     cRaten: _cRaten(kennzahlen),
     ladenZuKaltAnteil: ladeMin <= 0 ? 0 : zuKaltMin / ladeMin,

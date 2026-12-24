@@ -280,9 +280,10 @@ class _Abdeckung extends StatelessWidget {
                         'Wesentlichen die Ladevorgänge ab. Alle Zahlen unten '
                         'beschreiben dann diese Zeit, nicht deinen Tag.'
                   : duenn
-                  ? 'Große Lücken in der Aufzeichnung — meist Androids '
-                        'Energiesparmodus. Die Zahlen unten beziehen sich nur '
-                        'auf die erfasste Zeit.'
+                  ? 'Große Lücken in der Aufzeichnung. Häufige Gründe sind '
+                        'Androids Energiesparmodus und ältere Daten, die nur '
+                        'Ladungen enthalten. Die Zahlen unten beziehen sich '
+                        'nur auf die erfasste Zeit.'
                   : 'Lücken bis '
                         '${zahl(maxLueckeRuheMin / 60, dez: 0)} Stunden '
                         'werden überbrückt, weil Android im Schlaf kaum '
