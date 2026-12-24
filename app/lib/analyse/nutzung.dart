@@ -43,11 +43,22 @@ import 'statistik.dart';
 
 /// Laengstes Intervall, das noch als "erfasst" zaehlt.
 ///
-/// Ueber eine laengere Luecke ist unbekannt, was passiert ist — sie einfach
-/// mit dem letzten Wert zu fuellen wuerde die Zeitbilanz verfaelschen. Sie
-/// zaehlt deshalb gar nicht mit, und die Abdeckung sagt, wie viel dadurch
-/// fehlt.
+/// Gilt beim Laden, wo alle 30 Sekunden ein Punkt faellt.
 const maxIntervallMin = 10.0;
+
+/// Laengste Luecke im Leerlauf, die ueberbrueckt wird.
+///
+/// Im Schlaf schreibt der Dienst oft stundenlang nichts, beim Laden dagegen
+/// lueckenlos. Liesse man diese Luecken weg, waere die Ladezeit in jeder
+/// Zeitbilanz uebergewichtet. Laengere Luecken zaehlen nicht mit; die Abdeckung
+/// sagt, wie viel dadurch fehlt.
+const maxLueckeRuheMin = 180.0;
+
+/// Ab hier gilt die Aufzeichnung als ausgeschaltet statt als lueckenhaft.
+///
+/// Fuer den Umschlag zaehlt die Kalenderzeit, weil Ladungen auch ohne
+/// Leerlaufdaten erfasst werden. Wochen ganz ohne Punkt sagen dagegen nichts.
+const maxPauseTage = 3.0;
 
 /// Aktivierungsenergie der kalendarischen Alterung in J/mol.
 ///
@@ -75,6 +86,9 @@ const hoherLadestandProzent = 80.0;
 /// Zellen werden genau deshalb halb geladen gelagert. Was haeufiges Leerfahren
 /// wirklich kostet, steckt in der Entladetiefe und im Umschlag.
 const niedrigerLadestandProzent = 20.0;
+
+/// Schwellen, fuer die gezaehlt wird, wie oft eine Entladung darunter endete.
+const tiefstandSchwellen = [20.0, 10.0, 5.0];
 
 /// Ab hier gilt Laden als zu kalt: Unterhalb steigt das Risiko, dass sich
 /// metallisches Lithium auf der Anode abscheidet statt einzulagern.
@@ -112,6 +126,68 @@ class Ladestandsfach {
   });
 }
 
+/// Eine abgeschlossene Entladung: vom Hoch- zum Tiefpunkt des Ladestands.
+class Entladung {
+  final double von;
+  final double bis;
+
+  /// Zeitpunkt des Tiefpunkts.
+  final DateTime ende;
+
+  const Entladung({required this.von, required this.bis, required this.ende});
+
+  double get tiefe => von - bis;
+}
+
+/// Wie warm mit einem Ladegeraet geladen wird.
+class Ladewaerme {
+  final int typ;
+  final double stunden;
+
+  /// Anteil der Ladezeit oberhalb [zuWarmLadenC] (0–1).
+  final double warmAnteil;
+
+  const Ladewaerme({
+    required this.typ,
+    required this.stunden,
+    required this.warmAnteil,
+  });
+}
+
+/// Die Nutzung eines Kalendermonats.
+class Nutzungsmonat {
+  final DateTime monat;
+
+  /// Laufende Aufzeichnung in Tagen — am Rand des Zeitraums ist der Monat
+  /// angeschnitten.
+  final double tage;
+
+  final double vollladungen;
+
+  /// Median der Hoechsttemperatur je Ladung.
+  final double? tempMaxC;
+
+  /// Anteil der Entladungen, die unter [niedrigerLadestandProzent] endeten.
+  final double? tiefAnteil;
+
+  const Nutzungsmonat({
+    required this.monat,
+    required this.tage,
+    required this.vollladungen,
+    required this.tempMaxC,
+    required this.tiefAnteil,
+  });
+
+  double get vollladungenProWoche => vollladungen / tage * 7;
+}
+
+/// Wo sich eine Aenderung am ehesten lohnt.
+///
+/// Umschlag und niedriger Ladestand fehlen mit Absicht: Das eine folgt daraus,
+/// wie viel das Geraet benutzt wird, das andere schadet fuer sich genommen
+/// kaum.
+enum Hebel { waerme, hoherLadestand, entladetiefe, ladeleistung }
+
 /// Wie eine Einflussgroesse einzuordnen ist.
 enum Einordnung { schonend, ueblich, erhoeht, unguenstig }
 
@@ -138,8 +214,16 @@ class Nutzungsprofil {
   /// Aufgeladene Menge, in Vollladungen gerechnet.
   final double vollladungen;
 
-  /// Entladetiefen der einzelnen Entladungen in Prozentpunkten.
-  final List<double> entladetiefen;
+  /// Kalendertage mit laufender Aufzeichnung, ohne Pausen ab [maxPauseTage].
+  final double tage;
+
+  final List<Entladung> entladungen;
+
+  /// Je Ladegeraet, waermstes zuerst. Nur mit genug Ladezeit.
+  final List<Ladewaerme> ladewaerme;
+
+  /// Aufsteigend; nur Monate mit mindestens [minTageJeMonat] Tagen.
+  final List<Nutzungsmonat> monate;
 
   /// Ladeleistung als C-Rate (1 C = in einer Stunde von 0 auf 100 %).
   final List<double> cRaten;
@@ -158,7 +242,10 @@ class Nutzungsprofil {
     required this.effektiveTemperaturC,
     required this.mittlereTemperaturC,
     required this.vollladungen,
-    required this.entladetiefen,
+    required this.tage,
+    required this.entladungen,
+    required this.ladewaerme,
+    required this.monate,
     required this.cRaten,
     required this.ladenZuKaltAnteil,
     required this.ladenZuWarmAnteil,
@@ -172,8 +259,6 @@ class Nutzungsprofil {
   /// waere ohne diese Zahl nicht ehrlich lesbar.
   double get abdeckung =>
       zeitraumStunden <= 0 ? 0 : erfassteStunden / zeitraumStunden;
-
-  double get tage => erfassteStunden / 24;
 
   /// Aufgeladene Menge je Tag, hochgerechnet auf ein Jahr.
   double get vollladungenProJahr => tage <= 0 ? 0 : vollladungen / tage * 365;
@@ -199,8 +284,13 @@ class Nutzungsprofil {
     return tief / erfassteStunden;
   }
 
-  double? get medianEntladetiefe =>
-      entladetiefen.isEmpty ? null : median(entladetiefen);
+  double? get medianEntladetiefe => entladungen.isEmpty
+      ? null
+      : median([for (final e in entladungen) e.tiefe]);
+
+  /// Wie viele Entladungen unter [prozent] endeten.
+  int entladungenUnter(double prozent) =>
+      entladungen.where((e) => e.bis < prozent).length;
 
   double? get cRateMedian => cRaten.isEmpty ? null : median(cRaten);
 
@@ -250,10 +340,57 @@ class Nutzungsprofil {
   };
 }
 
+// ------------------------------------------------------------ Hebel
+
+extension Hebelwahl on Nutzungsprofil {
+  /// Laden gilt als warm, wenn mehr als ein Fuenftel der Ladezeit ueber
+  /// [zuWarmLadenC] liegt — dieselbe Grenze wie in der Karte dazu.
+  bool get laedtWarm => ladenZuWarmAnteil >= 0.2;
+
+  /// Der auffaelligste Faktor, oder `null`, wenn keiner auffaellt.
+  ///
+  /// Keine Gewichtung der Faktoren gegeneinander, die waere nicht belegt:
+  /// Es zaehlt die schlechteste Einordnung. Bei Gleichstand entscheidet die
+  /// Reihenfolge in [Hebel], mit Waerme und hohem Ladestand als den am besten
+  /// belegten vorn.
+  Hebel? get groessterHebel {
+    final stufen = {
+      Hebel.waerme: math.max(
+        temperaturEinordnung.index,
+        laedtWarm ? Einordnung.erhoeht.index : 0,
+      ),
+      Hebel.hoherLadestand: ladestandEinordnung.index,
+      Hebel.entladetiefe: entladetiefeEinordnung?.index ?? 0,
+      Hebel.ladeleistung: ladeleistungEinordnung?.index ?? 0,
+    };
+    Hebel? wahl;
+    for (final h in Hebel.values) {
+      if (stufen[h]! < Einordnung.erhoeht.index) continue;
+      if (wahl == null || stufen[h]! > stufen[wahl]!) wahl = h;
+    }
+    return wahl;
+  }
+}
+
 // ------------------------------------------------------------ Berechnung
 
+/// So viele Tage Aufzeichnung braucht ein Monat fuer einen eigenen Wert.
+const minTageJeMonat = 7.0;
+
+/// So viele Ladungen bzw. Entladungen braucht ein Monatswert.
+const _minJeMonat = 3;
+
+/// So viele Stunden Ladezeit braucht ein Ladegeraet fuer den Vergleich.
+const _minStundenJeLadegeraet = 5.0;
+
 /// Ein Punkt des zusammengefuehrten Zeitstrahls.
-typedef _Punkt = ({DateTime zeit, double temp, double soc, bool laedt});
+typedef _Punkt = ({
+  DateTime zeit,
+  double temp,
+  double soc,
+  bool laedt,
+  int typ,
+});
 
 /// Baut das Nutzungsprofil aus Lade- und Leerlaufdaten.
 ///
@@ -266,10 +403,10 @@ Nutzungsprofil? nutzungsprofil(
 ) {
   final strahl = <_Punkt>[
     for (final p in ruhe)
-      (zeit: p.zeit, temp: p.temp, soc: p.soc, laedt: false),
+      (zeit: p.zeit, temp: p.temp, soc: p.soc, laedt: false, typ: 0),
     for (final s in sessions)
       for (final p in s.punkte)
-        (zeit: p.zeit, temp: p.temp, soc: p.soc, laedt: true),
+        (zeit: p.zeit, temp: p.temp, soc: p.soc, laedt: true, typ: s.typ),
   ];
   if (strahl.length < 2) return null;
   strahl.sort((a, b) => a.zeit.compareTo(b.zeit));
@@ -294,26 +431,67 @@ Nutzungsprofil? nutzungsprofil(
   // verloren, wenn man erst mittelt und dann einsetzt.
   var rateSumme = 0.0;
 
+  final ladeMinJeTyp = <int, double>{};
+  final warmMinJeTyp = <int, double>{};
+  final tageJeMonat = <DateTime, double>{};
+
+  void ladestandZaehlen(double soc, double min) {
+    for (final f in faecher) {
+      if (soc >= f.von && soc < f.bis) {
+        proFach[f] = proFach[f]! + min;
+        break;
+      }
+    }
+  }
+
   for (var i = 0; i < strahl.length - 1; i++) {
     final a = strahl[i];
-    final dauer = strahl[i + 1].zeit.difference(a.zeit).inSeconds / 60.0;
-    if (dauer <= 0 || dauer > maxIntervallMin) continue;
+    final b = strahl[i + 1];
+    final dauer = b.zeit.difference(a.zeit).inSeconds / 60.0;
+    if (dauer <= 0) continue;
+    if (dauer <= maxPauseTage * 24 * 60) {
+      final monat = _monat(a.zeit);
+      tageJeMonat[monat] = (tageJeMonat[monat] ?? 0) + dauer / 60 / 24;
+    }
+
+    if (dauer > maxIntervallMin) {
+      // Mitten in einer Ladung oder mit gestiegenem Ladestand ist offen, was
+      // in der Luecke passiert ist.
+      if (dauer > maxLueckeRuheMin || a.laedt && b.laedt) continue;
+      if (b.soc > a.soc + 1) continue;
+
+      // Nach einer Ladung ist das Geraet nach wenigen Minuten abgekuehlt; der
+      // Endwert trifft die Luecke dann besser als das Mittel.
+      final anfang = a.laedt ? b.temp : a.temp;
+      erfasstMin += dauer;
+      tempSumme += (anfang + b.temp) / 2 * dauer;
+      rateSumme +=
+          (_alterungsrate(anfang) + _alterungsrate(b.temp)) / 2 * dauer;
+
+      // Der Ladestand faellt naeherungsweise gleichmaessig.
+      const schritte = 20;
+      for (var k = 0; k < schritte; k++) {
+        ladestandZaehlen(
+          a.soc + (b.soc - a.soc) * (k + 0.5) / schritte,
+          dauer / schritte,
+        );
+      }
+      continue;
+    }
 
     erfasstMin += dauer;
     tempSumme += a.temp * dauer;
     rateSumme += _alterungsrate(a.temp) * dauer;
-
-    for (final f in faecher) {
-      if (a.soc >= f.von && a.soc < f.bis) {
-        proFach[f] = proFach[f]! + dauer;
-        break;
-      }
-    }
+    ladestandZaehlen(a.soc, dauer);
 
     if (a.laedt) {
       ladeMin += dauer;
+      ladeMinJeTyp[a.typ] = (ladeMinJeTyp[a.typ] ?? 0) + dauer;
       if (a.temp < zuKaltLadenC) zuKaltMin += dauer;
-      if (a.temp > zuWarmLadenC) zuWarmMin += dauer;
+      if (a.temp > zuWarmLadenC) {
+        zuWarmMin += dauer;
+        warmMinJeTyp[a.typ] = (warmMinJeTyp[a.typ] ?? 0) + dauer;
+      }
     }
   }
 
@@ -321,6 +499,9 @@ Nutzungsprofil? nutzungsprofil(
 
   final zeitraumStunden =
       strahl.last.zeit.difference(strahl.first.zeit).inSeconds / 3600.0;
+
+  final zyklen = _zyklen(strahl);
+  final tage = tageJeMonat.values.fold(0.0, (s, t) => s + t);
 
   return Nutzungsprofil(
     zeitraumStunden: zeitraumStunden,
@@ -332,8 +513,19 @@ Nutzungsprofil? nutzungsprofil(
     ],
     effektiveTemperaturC: _ausRate(rateSumme / erfasstMin),
     mittlereTemperaturC: tempSumme / erfasstMin,
-    vollladungen: _vollladungen(strahl),
-    entladetiefen: _entladetiefen(strahl),
+    vollladungen: zyklen.geladen.values.fold(0.0, (s, p) => s + p) / 100,
+    tage: tage,
+    entladungen: zyklen.entladungen,
+    ladewaerme: [
+      for (final MapEntry(key: typ, value: min) in ladeMinJeTyp.entries)
+        if (min / 60 >= _minStundenJeLadegeraet)
+          Ladewaerme(
+            typ: typ,
+            stunden: min / 60,
+            warmAnteil: (warmMinJeTyp[typ] ?? 0) / min,
+          ),
+    ]..sort((a, b) => b.warmAnteil.compareTo(a.warmAnteil)),
+    monate: _monate(tageJeMonat, zyklen, kennzahlen),
     cRaten: _cRaten(kennzahlen),
     ladenZuKaltAnteil: ladeMin <= 0 ? 0 : zuKaltMin / ladeMin,
     ladenZuWarmAnteil: ladeMin <= 0 ? 0 : zuWarmMin / ladeMin,
@@ -355,53 +547,115 @@ double _ausRate(double rate) {
   return t - 273.15;
 }
 
-/// Aufgeladene Menge, in Vollladungen gerechnet.
+DateTime _monat(DateTime z) => DateTime(z.year, z.month);
+
+typedef _Zyklen = ({
+  /// Hinzugekommene Prozentpunkte je Monat.
+  Map<DateTime, double> geladen,
+  List<Entladung> entladungen,
+});
+
+/// Zerlegt den Ladestand in Auf- und Abstiege.
 ///
-/// Summiert wird nur, was **hinzukommt**; 100 Prozentpunkte sind eine
+/// Eine Richtung endet erst, wenn es um [_minHubProzent] zurueckgeht. Kleinere
+/// Bewegungen sind das Zittern der Anzeige und die Erholung nach Last — sonst
+/// zerfiele jede Nacht in ein Dutzend Miniaturzyklen, und jedes Zittern zaehlte
+/// als geladen.
+///
+/// Beim Laden zaehlt nur, was hinzukommt; 100 Prozentpunkte sind eine
 /// Vollladung. Zwei Ladungen von 50 auf 100 % zaehlen damit als eine — genau
-/// so, wie ein Akku die Belastung sieht.
-double _vollladungen(List<_Punkt> strahl) {
-  var summe = 0.0;
-  for (var i = 0; i < strahl.length - 1; i++) {
-    final dauer =
-        strahl[i + 1].zeit.difference(strahl[i].zeit).inSeconds / 60.0;
-    if (dauer <= 0 || dauer > maxIntervallMin) continue;
-    final delta = strahl[i + 1].soc - strahl[i].soc;
-    if (delta > 0) summe += delta;
+/// so, wie ein Akku die Belastung sieht. Das gilt auch ueber Luecken hinweg:
+/// Ein gestiegener Ladestand wurde geladen, auch wenn kein Punkt davon da ist.
+_Zyklen _zyklen(List<_Punkt> strahl) {
+  final geladen = <DateTime, double>{};
+  final entladungen = <Entladung>[];
+
+  // Hoch- und Tiefpunkt des laufenden Abschnitts.
+  var hoch = strahl.first;
+  var tief = strahl.first;
+  // `null`, solange sich der Ladestand noch nicht nennenswert bewegt hat.
+  bool? steigt;
+
+  void anstiegBuchen() {
+    final monat = _monat(hoch.zeit);
+    geladen[monat] = (geladen[monat] ?? 0) + hoch.soc - tief.soc;
   }
-  return summe / 100;
+
+  var vorher = strahl.first;
+  for (final p in strahl.skip(1)) {
+    final pause = p.zeit.difference(vorher.zeit).inMinutes / 60 / 24;
+    vorher = p;
+    if (pause > maxPauseTage) {
+      // Was ueber eine lange Pause hinweg passiert ist, weiss niemand.
+      if (steigt == true) anstiegBuchen();
+      hoch = tief = p;
+      steigt = null;
+      continue;
+    }
+
+    if (steigt != false) {
+      if (p.soc > hoch.soc) hoch = p;
+      if (steigt == null && p.soc < tief.soc) tief = p;
+      if (steigt == null && p.soc - tief.soc >= _minHubProzent) {
+        steigt = true;
+        hoch = p;
+      } else if (hoch.soc - p.soc >= _minHubProzent) {
+        if (steigt == true) anstiegBuchen();
+        steigt = false;
+        tief = p;
+      }
+    } else {
+      if (p.soc <= tief.soc) {
+        tief = p;
+      } else if (p.soc - tief.soc >= _minHubProzent) {
+        entladungen.add(
+          Entladung(von: hoch.soc, bis: tief.soc, ende: tief.zeit),
+        );
+        steigt = true;
+        hoch = p;
+      }
+    }
+  }
+  if (steigt == true) anstiegBuchen();
+  // Die letzte, noch laufende Entladung bleibt draussen: Sie ist nicht fertig.
+  return (geladen: geladen, entladungen: entladungen);
 }
 
-/// Die Tiefen der einzelnen Entladungen in Prozentpunkten.
-///
-/// Gesucht ist der Weg von einem Hoch- zu einem Tiefpunkt. Kleine Bewegungen
-/// unter [_minHubProzent] gelten als Zittern der Anzeige und beenden eine
-/// Entladung nicht — sonst zerfiele jede Nacht in ein Dutzend Miniaturzyklen.
-List<double> _entladetiefen(List<_Punkt> strahl) {
-  final tiefen = <double>[];
-  var hoch = strahl.first.soc;
-  var tief = strahl.first.soc;
-  var faellt = false;
-
-  for (final p in strahl.skip(1)) {
-    if (p.soc <= tief) {
-      tief = p.soc;
-      faellt = true;
-      continue;
-    }
-    // Es geht wieder aufwaerts. Erst wenn der Anstieg nennenswert ist, gilt
-    // die Entladung als beendet.
-    if (faellt && p.soc - tief >= _minHubProzent) {
-      if (hoch - tief >= _minHubProzent) tiefen.add(hoch - tief);
-      hoch = p.soc;
-      tief = p.soc;
-      faellt = false;
-      continue;
-    }
-    if (!faellt && p.soc > hoch) hoch = p.soc;
+List<Nutzungsmonat> _monate(
+  Map<DateTime, double> tage,
+  _Zyklen zyklen,
+  List<Kennzahlen> kennzahlen,
+) {
+  final tempMax = <DateTime, List<double>>{};
+  for (final k in kennzahlen) {
+    (tempMax[_monat(k.start)] ??= []).add(k.tempMax);
   }
-  // Die letzte, noch laufende Entladung bleibt draussen: Sie ist nicht fertig.
-  return tiefen;
+  final tiefpunkte = <DateTime, List<double>>{};
+  for (final e in zyklen.entladungen) {
+    (tiefpunkte[_monat(e.ende)] ??= []).add(e.bis);
+  }
+
+  final monate = [
+    for (final m in tage.keys)
+      if (tage[m]! >= minTageJeMonat) m,
+  ]..sort();
+  return [
+    for (final m in monate)
+      Nutzungsmonat(
+        monat: m,
+        tage: tage[m]!,
+        vollladungen: (zyklen.geladen[m] ?? 0) / 100,
+        tempMaxC: (tempMax[m]?.length ?? 0) < _minJeMonat
+            ? null
+            : median(tempMax[m]!),
+        tiefAnteil: (tiefpunkte[m]?.length ?? 0) < _minJeMonat
+            ? null
+            : tiefpunkte[m]!
+                      .where((bis) => bis < niedrigerLadestandProzent)
+                      .length /
+                  tiefpunkte[m]!.length,
+      ),
+  ];
 }
 
 /// Ladeleistung als C-Rate, eine je Ladung.

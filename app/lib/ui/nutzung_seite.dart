@@ -12,7 +12,9 @@ import '../analyse/nutzung.dart';
 import '../analyse/verbrauch.dart';
 import 'format.dart';
 import 'gestaltung.dart';
+import 'hebel_karte.dart';
 import 'kapazitaet_karte.dart';
+import 'monats_karte.dart';
 import 'verbrauch_karte.dart';
 
 class NutzungSeite extends StatelessWidget {
@@ -27,6 +29,9 @@ class NutzungSeite extends StatelessWidget {
   final int? nennMah;
   final VoidCallback aufNennkapazitaet;
 
+  /// Name eines Ladegeraets.
+  final String Function(int typ) name;
+
   /// Ohne eigene Seite, als Bereich der Auswertung.
   final bool eingebettet;
 
@@ -38,6 +43,7 @@ class NutzungSeite extends StatelessWidget {
     required this.verbrauch,
     required this.nennMah,
     required this.aufNennkapazitaet,
+    required this.name,
     this.eingebettet = false,
   });
 
@@ -47,8 +53,9 @@ class NutzungSeite extends StatelessWidget {
     final liste = ListView(
       padding: const EdgeInsets.fromLTRB(12, 8, 12, 32),
       children: [
+        HebelKarte(profil: profil, name: name),
         _Abdeckung(profil: profil, ruheAn: ruheAn),
-        const SizedBox(height: 14),
+        const SizedBox(height: 10),
 
         KapazitaetKarte(
           kapazitaet: kapazitaet,
@@ -85,28 +92,36 @@ class NutzungSeite extends StatelessWidget {
           wert: '${zahl(profil.anteilHoherLadestand * 100, dez: 0)} %',
           unterzeile:
               'der erfassten Zeit über '
-              '${zahl(hoherLadestandProzent, dez: 0)} % · '
-              '${zahl(profil.anteilNiedrigerLadestand * 100, dez: 0)} % '
-              'unter ${zahl(niedrigerLadestandProzent, dez: 0)} %',
+              '${zahl(hoherLadestandProzent, dez: 0)} %',
           einordnung: profil.ladestandEinordnung,
           erklaerung:
               'Ein voller Akku altert auch im Liegen schneller als ein halb '
               'voller — das ist der größte Hebel neben der Temperatur, und '
               'der Grund, warum Hersteller einen Ladeschutz bei 80 % '
               'anbieten. Entscheidend ist nicht, ob du auf 100 % lädst, '
-              'sondern wie lange es dort bleibt.\n\n'
-              'Nach unten gilt das ausdrücklich nicht spiegelbildlich: Bei '
-              'niedrigem Ladestand altert die Zelle im Liegen langsamer, '
-              'nicht schneller — neue Akkus werden genau deshalb halb '
-              'geladen gelagert. Der untere Wert steht hier zur Information, '
-              'er wird nicht als Mangel gewertet.\n\n'
-              'Was häufiges Leerfahren wirklich kostet, steht in der '
-              '„Entladetiefe": Ein Zyklus von 0 auf 100 % verbraucht mehr '
-              'Lebensdauer als zwei von 40 auf 90 %. Ein echtes '
-              'Tiefentladen unter die Zellspannungsgrenze verhindert die '
-              'Schutzschaltung des Geräts — bei 0 % Anzeige ist die Zelle '
-              'noch nicht leer.',
+              'sondern wie lange es dort bleibt.',
           zusatz: _Ladestandsbalken(profil: profil),
+        ),
+
+        _Faktor(
+          titel: 'Zeit bei niedrigem Ladestand',
+          wert: '${zahl(profil.anteilNiedrigerLadestand * 100, dez: 0)} %',
+          unterzeile:
+              'der erfassten Zeit unter '
+              '${zahl(niedrigerLadestandProzent, dez: 0)} %',
+          erklaerung:
+              'Bewusst ohne Bewertung: Beim Liegen altert ein fast leerer '
+              'Akku langsamer als ein voller. Belastend ist eher der Weg '
+              'dorthin — tiefe Entladungen verbrauchen mehr Lebensdauer als '
+              'flache, siehe „Entladetiefe".\n\n'
+              'Im Alltag spürbar ist etwas anderes: Mit wenig Ladung bricht '
+              'die Spannung unter Last stärker ein. Gealterte Akkus schalten '
+              'das Gerät dann manchmal ab, obwohl noch Prozente angezeigt '
+              'werden. Ganz leer wird die Zelle dabei nicht, davor schützt '
+              'die Elektronik.',
+          zusatz: profil.entladungen.isEmpty
+              ? null
+              : _Tiefstaende(profil: profil),
         ),
 
         _Faktor(
@@ -115,12 +130,15 @@ class NutzungSeite extends StatelessWidget {
           unterzeile:
               'Vollladungen pro Jahr · gemessen '
               '${zahl(profil.vollladungen, dez: 1)} in '
-              '${zahl(profil.tage, dez: 1)} Tagen',
+              '${zahl(profil.tage, dez: 0)} Tagen',
           einordnung: profil.umschlagEinordnung,
           erklaerung:
               'Gezählt wird, was hinzukommt: 100 Prozentpunkte sind eine '
               'Vollladung, egal ob am Stück oder in vier Etappen. Zwei '
-              'Ladungen von 40 auf 90 % zählen zusammen als eine.',
+              'Ladungen von 40 auf 90 % zählen zusammen als eine.\n\n'
+              'Hochgerechnet wird über die Kalendertage. Pausen in der '
+              'Aufzeichnung von mehr als '
+              '${zahl(maxPauseTage, dez: 0)} Tagen zählen nicht mit.',
         ),
 
         if (profil.medianEntladetiefe != null)
@@ -129,7 +147,7 @@ class NutzungSeite extends StatelessWidget {
             wert: '${zahl(profil.medianEntladetiefe, dez: 0)} %',
             unterzeile:
                 'typisch je Entladung · '
-                '${profil.entladetiefen.length} ausgewertet',
+                '${profil.entladungen.length} ausgewertet',
             einordnung: profil.entladetiefeEinordnung!,
             erklaerung:
                 'Wie weit der Akku zwischen zwei Ladungen herunterkommt. '
@@ -177,6 +195,8 @@ class NutzungSeite extends StatelessWidget {
                 'ablagern statt einzulagern, und das ist nicht umkehrbar. '
                 'Warm zu laden kostet Lebensdauer, ist aber allmählich.',
           ),
+
+        if (profil.monate.length >= 3) MonatsKarte(monate: profil.monate),
 
         const SizedBox(height: 18),
         Text(
@@ -263,9 +283,10 @@ class _Abdeckung extends StatelessWidget {
                   ? 'Große Lücken in der Aufzeichnung — meist Androids '
                         'Energiesparmodus. Die Zahlen unten beziehen sich nur '
                         'auf die erfasste Zeit.'
-                  : 'Lücken zählen nicht mit: Was dazwischen passiert ist, '
-                        'weiß niemand, und es einfach fortzuschreiben würde '
-                        'die Bilanz verfälschen.',
+                  : 'Lücken bis '
+                        '${zahl(maxLueckeRuheMin / 60, dez: 0)} Stunden '
+                        'werden überbrückt, weil Android im Schlaf kaum '
+                        'Messungen zulässt. Längere zählen nicht mit.',
               style: TextStyle(
                 fontSize: 12.5,
                 color: f.gedaempft,
@@ -284,7 +305,9 @@ class _Faktor extends StatefulWidget {
   final String titel;
   final String wert;
   final String unterzeile;
-  final Einordnung einordnung;
+
+  /// `null`, wenn eine Bewertung nicht zu begruenden waere.
+  final Einordnung? einordnung;
   final String erklaerung;
   final Widget? zusatz;
 
@@ -292,7 +315,7 @@ class _Faktor extends StatefulWidget {
     required this.titel,
     required this.wert,
     required this.unterzeile,
-    required this.einordnung,
+    this.einordnung,
     required this.erklaerung,
     this.zusatz,
   });
@@ -352,8 +375,10 @@ class _FaktorState extends State<_Faktor> {
                   Column(
                     crossAxisAlignment: CrossAxisAlignment.end,
                     children: [
-                      _Marke(einordnung: widget.einordnung),
-                      const SizedBox(height: 4),
+                      if (widget.einordnung != null) ...[
+                        _Marke(einordnung: widget.einordnung!),
+                        const SizedBox(height: 4),
+                      ],
                       Icon(
                         _offen ? Icons.expand_less : Icons.expand_more,
                         size: 20,
@@ -496,6 +521,62 @@ class _Ladestandsbalken extends StatelessWidget {
                 ),
           ],
         ),
+      ],
+    );
+  }
+}
+
+/// Wie oft eine Entladung unter 20, 10 und 5 % endete.
+class _Tiefstaende extends StatelessWidget {
+  final Nutzungsprofil profil;
+
+  const _Tiefstaende({required this.profil});
+
+  @override
+  Widget build(BuildContext context) {
+    final f = Flaechen.von(context);
+    final gesamt = profil.entladungen.length;
+    final stil = TextStyle(fontSize: 12, color: f.tinteZweit);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'So weit runter gingen deine $gesamt Entladungen',
+          style: TextStyle(fontSize: 12, color: f.gedaempft),
+        ),
+        const SizedBox(height: 6),
+        for (final schwelle in tiefstandSchwellen)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 3),
+            child: Row(
+              children: [
+                SizedBox(
+                  width: 72,
+                  child: Text('unter ${zahl(schwelle, dez: 0)} %', style: stil),
+                ),
+                Expanded(
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(4),
+                    child: LinearProgressIndicator(
+                      value: profil.entladungenUnter(schwelle) / gesamt,
+                      minHeight: 8,
+                      color: const Color(0xFF7FA8D0),
+                      backgroundColor: f.raster,
+                    ),
+                  ),
+                ),
+                SizedBox(
+                  width: 88,
+                  child: Text(
+                    '${profil.entladungenUnter(schwelle)} · '
+                    '${zahl(profil.entladungenUnter(schwelle) / gesamt * 100, dez: 0)} %',
+                    textAlign: TextAlign.end,
+                    style: stil,
+                  ),
+                ),
+              ],
+            ),
+          ),
       ],
     );
   }

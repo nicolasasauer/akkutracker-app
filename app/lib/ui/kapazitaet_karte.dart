@@ -176,11 +176,7 @@ class _KapazitaetKarteState extends State<KapazitaetKarte> {
       yAchse: 'Kapazität [mAh]',
       yEinheit: ' mAh',
       dezY: 0,
-      xText: (wert) {
-        final n = wert.round();
-        if ((wert - n).abs() > 1e-6) return '';
-        return monatJahrKurz(DateTime(n ~/ 12, n % 12 + 1));
-      },
+      xText: monatsachse,
       xToleranz: 0.5,
       punkteZeigen: true,
       bandZeigen: true,
